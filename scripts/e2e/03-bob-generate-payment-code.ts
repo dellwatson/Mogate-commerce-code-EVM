@@ -29,9 +29,11 @@ import {
   parseExpirySeconds,
   readCurrentSponsorGasBalance,
   readStateWithRecentMinted,
+  recentMintedConfigFromState,
   resolveGasLimit,
   resolveSponsorMode,
   updateConfigRecentGeneratedCode,
+  updateConfigRecentMinted,
   waitFor,
   writePaymentCode,
   writeState,
@@ -79,21 +81,9 @@ async function main() {
   })) as Address;
   console.log(`- chain ownerOf(tokenId): ${currentOwner}`);
 
-  const configuredHolderRole = holderRoles.find(
-    (role) =>
-      getAccount(role).address.toLowerCase() === state.giftcard!.currentOwner.toLowerCase(),
-  );
-  if (!configuredHolderRole) {
-    throw new Error(
-      [
-        `Cannot generate payment code for tokenId ${state.giftcard.tokenId}.`,
-        `Config recent_minted.current_owner is ${state.giftcard.currentOwner}, not Alice/Bob.`,
-        '',
-        'This means the configured giftcard has already left Bob/Alice, usually because step 02 transferred it.',
-        'Programmable payment code must be generated before Bob transfers/unwraps/burns the giftcard.',
-        '',
-        'Next step: mint a fresh giftcard with 01, then run 03 before 02.',
-      ].join('\n'),
+  if (state.giftcard.currentOwner.toLowerCase() !== currentOwner.toLowerCase()) {
+    console.log(
+      `- config owner is stale: recent_minted.current_owner=${state.giftcard.currentOwner}; using chain owner ${currentOwner}`,
     );
   }
 
@@ -230,7 +220,7 @@ async function main() {
 
   writePaymentCode(encoded);
   const paymentCodePath = getPaymentCodePath();
-  writeState({
+  const refreshedState = {
     ...state,
     giftcard: {
       ...state.giftcard,
@@ -241,7 +231,11 @@ async function main() {
       generationMode,
       holder: currentOwner,
     },
+  };
+  writeState({
+    ...refreshedState,
   });
+  updateConfigRecentMinted(recentMintedConfigFromState(refreshedState, currentOwner));
   updateConfigRecentGeneratedCode({
     network: getNetworkTarget(),
     chainId: getChainId().toString(),
@@ -264,6 +258,7 @@ async function main() {
   console.log(`- generated: ${generationMode}`);
   console.log(`- code file: ${paymentCodePath}`);
   console.log(`- code preview: ${previewCode(encoded)}`);
+  console.log("- updated config.recent_minted.current_owner");
   console.log("- updated config.recent_generated_code");
   console.log(encoded);
 }
