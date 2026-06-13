@@ -102,6 +102,20 @@ async function validate(input: unknown) {
     const metadata = await readTokenMetadata(tokenUri);
     const giftcard = extractGiftcardMetadata(metadata);
     const merchantValidation = validateGiftcardForCheckout(giftcard, checkoutRules);
+    console.log('[validate] merchant giftcard validation', {
+      tokenId: envelope.intent.tokenId.toString(),
+      metadataUri: tokenUri,
+      detectedBrandId: giftcard.brandId,
+      detectedBrandName: giftcard.brandName,
+      detectedCurrency: giftcard.currency,
+      detectedCreditAmount: giftcard.creditAmount,
+      requiredBrandId: checkoutRules.acceptedBrandId,
+      requiredBrandName: checkoutRules.acceptedBrandName,
+      requiredCurrency: checkoutRules.currency,
+      requiredAmount: checkoutRules.minCreditAmount,
+      ok: merchantValidation.ok,
+      failures: merchantValidation.failures,
+    });
     const gatewayState = await readGatewayState(envelope);
     const funded = await readFundedState(envelope.intent.collection, envelope.intent.tokenId);
     const requestedRecipient = getRequestedRecipient(input);

@@ -97,6 +97,7 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [validation, setValidation] =
     useState<ApiResult<ValidationData> | null>(null);
+  const [validatedCode, setValidatedCode] = useState("");
   const [consumedTx, setConsumedTx] = useState("");
   const [showSuccessDialog, setShowSuccessDialog] = useState(false);
   const [requestCode, setRequestCode] = useState("");
@@ -131,8 +132,13 @@ function App() {
     0,
   );
   const total = subtotal + checkout_config.tax + checkout_config.serviceFee;
-  const appliedDiscount = validation?.ok
-    ? Math.min(total, validation.data?.giftcard?.creditAmount ?? total)
+  const currentCode = code.trim();
+  const acceptedValidation =
+    Boolean(validation?.ok) &&
+    validatedCode === currentCode &&
+    Boolean(validation?.data?.merchantValidation?.ok);
+  const appliedDiscount = acceptedValidation
+    ? Math.min(total, validation?.data?.giftcard?.creditAmount ?? total)
     : 0;
   const remainingDue = Math.max(0, total - appliedDiscount);
 
@@ -175,11 +181,13 @@ function App() {
     setBusy(true);
     setStatus("");
     setValidation(null);
+    setValidatedCode("");
     setConsumedTx("");
 
     try {
       const result = await callApi<ValidationData>("/api/validate");
       setValidation(result);
+      setValidatedCode(code.trim());
       setStatus(
         result.message ?? (result.ok ? "Giftcard loaded" : "Validation failed"),
       );
@@ -191,6 +199,11 @@ function App() {
   }
 
   async function consumeCode() {
+    if (!acceptedValidation) {
+      setStatus("Validate this exact payment code as a Starbucks giftcard before paying.");
+      return;
+    }
+
     setBusy(true);
     setStatus("");
 
@@ -221,6 +234,7 @@ function App() {
 
         setCode(normalizeScannedCode(rawValue));
         setValidation(null);
+        setValidatedCode("");
         setConsumedTx("");
         setStatus("QR code scanned");
       } finally {
@@ -304,6 +318,7 @@ function App() {
               onChange={(event) => {
                 setCode(event.target.value);
                 setValidation(null);
+                setValidatedCode("");
                 setConsumedTx("");
               }}
               placeholder="sep:MGPC1:..."
@@ -337,7 +352,7 @@ function App() {
             </button>
             <button
               className="primary-button"
-              disabled={!decoded || busy || Boolean(localProblem) || !validation?.ok}
+              disabled={!decoded || busy || Boolean(localProblem) || !acceptedValidation}
               onClick={consumeCode}
               type="button"
             >
