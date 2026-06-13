@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  type SignedAuthorization,
   type Address,
   type Hex,
   createPublicClient,
@@ -10,7 +9,6 @@ import {
   getAddress,
   http,
   isAddress,
-  numberToHex,
 } from 'viem';
 import { useAccount } from 'wagmi';
 import {
@@ -51,10 +49,19 @@ const env = import.meta as ImportMeta & {
   env?: Record<string, string | undefined>;
 };
 
+type MogateNetwork = keyof typeof evmNetworks;
+
+const defaultMogateNetwork = 'sepolia' satisfies MogateNetwork;
+const fallbackUiDefaults = {
+  lockedRecipient: ZERO_ADDRESS,
+  scanTokenIdFrom: 1,
+  scanTokenIdTo: 60,
+};
+
 const mogate_ui_config = {
   // Network selector is intentionally simple for now. Expand this when network
   // switching is finalized.
-  network: (env.env?.VITE_MOGATE_NETWORK ?? 'sepolia') as keyof typeof evmNetworks,
+  network: resolveMogateNetwork(env.env?.VITE_MOGATE_NETWORK),
   collectionAddress: env.env?.VITE_MOGATE_COLLECTION_ADDRESS,
   paymentCodeGateway: env.env?.VITE_MOGATE_PAYMENT_CODE_GATEWAY,
   mogate7702Account: env.env?.VITE_MOGATE_7702_ACCOUNT,
@@ -131,6 +138,7 @@ const optionalNftReadAbi = [
 
 function App() {
   const networkConfig = evmNetworks[mogate_ui_config.network];
+  const uiDefaults = networkConfig.uiDefaults ?? fallbackUiDefaults;
   const defaultCollection = safeAddress(
     mogate_ui_config.collectionAddress,
     networkConfig.contracts.nftErc721mg !== ZERO_ADDRESS
@@ -147,10 +155,10 @@ function App() {
   );
   const defaultLockedRecipient = safeAddress(
     mogate_ui_config.lockedRecipient,
-    networkConfig.uiDefaults.lockedRecipient,
+    uiDefaults.lockedRecipient,
   );
-  const scanTokenIdFrom = Number(env.env?.VITE_MOGATE_SCAN_FROM ?? networkConfig.uiDefaults.scanTokenIdFrom);
-  const scanTokenIdTo = Number(env.env?.VITE_MOGATE_SCAN_TO ?? networkConfig.uiDefaults.scanTokenIdTo);
+  const scanTokenIdFrom = Number(env.env?.VITE_MOGATE_SCAN_FROM ?? uiDefaults.scanTokenIdFrom);
+  const scanTokenIdTo = Number(env.env?.VITE_MOGATE_SCAN_TO ?? uiDefaults.scanTokenIdTo);
   const { address: connectedAddress, isConnected } = useAccount();
   const [collectionAddress, setCollectionAddress] = useState<Address>(defaultCollection);
   const [holderAddress, setHolderAddress] = useState<Address>(
@@ -362,22 +370,16 @@ function App() {
 
       const domain = paymentCodeDomain(networkConfig.chainId, paymentCodeGateway);
       const holderSignature = await signPaymentIntent(selected.owner, domain, intent);
-      const authorization7702 = await trySign7702Authorization(mogate7702Account);
       const envelope = createSignatureOnlyEnvelope({
         network: networkConfig.codePrefix,
         paymentCodeGateway,
         intent,
         paymentCodeSecret,
         holderSignature,
-        ...(authorization7702 ? { authorization7702 } : {}),
       });
 
       setPaymentCode(encodePaymentCode(envelope));
-      setCodeMessage(
-        authorization7702
-          ? 'Payment code generated with EIP-712 holder signature and EIP-7702 authorization. QR is ready.'
-          : 'Payment code generated with EIP-712 holder signature. Browser wallet did not support EIP-7702 authorization, so current merchant consume will reject this code until 7702 signing is available.',
-      );
+      setCodeMessage('Payment code generated with EIP-712 holder signature. QR is ready.');
     } catch (error) {
       setCodeMessage(error instanceof Error ? error.message : 'Unable to generate payment code');
     }
@@ -734,29 +736,6 @@ async function signPaymentIntent(
   return signature as Hex;
 }
 
-async function trySign7702Authorization(accountImplementation: Address): Promise<SignedAuthorization | undefined> {
-  const ethereum = getEthereum();
-  const params = [
-    {
-      address: accountImplementation,
-      chainId: numberToHex(Number(evmNetworks[mogate_ui_config.network].chainId)),
-    },
-  ];
-
-  for (const method of ['wallet_signAuthorization', 'eth_signAuthorization']) {
-    try {
-      const authorization = await ethereum.request({ method, params });
-      return authorization as SignedAuthorization;
-    } catch (error) {
-      if (!isUnsupportedRpcMethodError(error)) {
-        throw error;
-      }
-    }
-  }
-
-  return undefined;
-}
-
 async function loadMetadata(uri: string): Promise<{ name?: string; image?: string } | undefined> {
   if (!uri) return undefined;
 
@@ -812,16 +791,8 @@ function stringifyBigInts(value: unknown): unknown {
   return value;
 }
 
-function isUnsupportedRpcMethodError(error: unknown) {
-  if (!error || typeof error !== 'object') return false;
-  const candidate = error as { code?: unknown; message?: unknown };
-  const message = typeof candidate.message === 'string' ? candidate.message.toLowerCase() : '';
-  return (
-    candidate.code === -32601
-    || message.includes('does not exist')
-    || message.includes('not available')
-    || message.includes('unsupported')
-  );
+function resolveMogateNetwork(value: string | undefined): MogateNetwork {
+  return value && value in evmNetworks ? value as MogateNetwork : defaultMogateNetwork;
 }
 
 createRoot(document.getElementById('root')!).render(
