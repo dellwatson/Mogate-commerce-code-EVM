@@ -709,16 +709,17 @@ async function signPaymentIntent(
   intent: unknown,
 ): Promise<Hex> {
   const ethereum = getEthereum();
+  const typedData = stringifyBigInts({
+    domain,
+    types: PAYMENT_INTENT_TYPES,
+    primaryType: 'PaymentIntent',
+    message: intent,
+  });
   const signature = await ethereum.request({
     method: 'eth_signTypedData_v4',
     params: [
       holder,
-      JSON.stringify({
-        domain,
-        types: PAYMENT_INTENT_TYPES,
-        primaryType: 'PaymentIntent',
-        message: stringifyBigInts(intent),
-      }),
+      JSON.stringify(typedData),
     ],
   });
 
