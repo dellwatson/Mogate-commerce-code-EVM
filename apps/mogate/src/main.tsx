@@ -362,18 +362,22 @@ function App() {
 
       const domain = paymentCodeDomain(networkConfig.chainId, paymentCodeGateway);
       const holderSignature = await signPaymentIntent(selected.owner, domain, intent);
-      const authorization7702 = await sign7702Authorization(mogate7702Account);
+      const authorization7702 = await trySign7702Authorization(mogate7702Account);
       const envelope = createSignatureOnlyEnvelope({
         network: networkConfig.codePrefix,
         paymentCodeGateway,
         intent,
         paymentCodeSecret,
         holderSignature,
-        authorization7702,
+        ...(authorization7702 ? { authorization7702 } : {}),
       });
 
       setPaymentCode(encodePaymentCode(envelope));
-      setCodeMessage('Payment code generated with EIP-712 holder signature and EIP-7702 authorization. QR is ready.');
+      setCodeMessage(
+        authorization7702
+          ? 'Payment code generated with EIP-712 holder signature and EIP-7702 authorization. QR is ready.'
+          : 'Payment code generated with EIP-712 holder signature. Browser wallet did not support EIP-7702 authorization, so current merchant consume will reject this code until 7702 signing is available.',
+      );
     } catch (error) {
       setCodeMessage(error instanceof Error ? error.message : 'Unable to generate payment code');
     }
@@ -730,19 +734,27 @@ async function signPaymentIntent(
   return signature as Hex;
 }
 
-async function sign7702Authorization(accountImplementation: Address): Promise<SignedAuthorization> {
+async function trySign7702Authorization(accountImplementation: Address): Promise<SignedAuthorization | undefined> {
   const ethereum = getEthereum();
-  const authorization = await ethereum.request({
-    method: 'wallet_signAuthorization',
-    params: [
-      {
-        address: accountImplementation,
-        chainId: numberToHex(Number(evmNetworks[mogate_ui_config.network].chainId)),
-      },
-    ],
-  });
+  const params = [
+    {
+      address: accountImplementation,
+      chainId: numberToHex(Number(evmNetworks[mogate_ui_config.network].chainId)),
+    },
+  ];
 
-  return authorization as SignedAuthorization;
+  for (const method of ['wallet_signAuthorization', 'eth_signAuthorization']) {
+    try {
+      const authorization = await ethereum.request({ method, params });
+      return authorization as SignedAuthorization;
+    } catch (error) {
+      if (!isUnsupportedRpcMethodError(error)) {
+        throw error;
+      }
+    }
+  }
+
+  return undefined;
 }
 
 async function loadMetadata(uri: string): Promise<{ name?: string; image?: string } | undefined> {
@@ -798,6 +810,18 @@ function stringifyBigInts(value: unknown): unknown {
     );
   }
   return value;
+}
+
+function isUnsupportedRpcMethodError(error: unknown) {
+  if (!error || typeof error !== 'object') return false;
+  const candidate = error as { code?: unknown; message?: unknown };
+  const message = typeof candidate.message === 'string' ? candidate.message.toLowerCase() : '';
+  return (
+    candidate.code === -32601
+    || message.includes('does not exist')
+    || message.includes('not available')
+    || message.includes('unsupported')
+  );
 }
 
 createRoot(document.getElementById('root')!).render(
