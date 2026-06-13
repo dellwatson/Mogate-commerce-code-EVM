@@ -28,6 +28,13 @@ type ValidationData = {
   collection: Address;
   owner: Address;
   holderMatchesOwner: boolean;
+  recipientMatchesRequest?: boolean;
+  holderSignatureCheck?: {
+    ok: boolean;
+    holder?: Address;
+    recovered?: Address;
+    message: string;
+  };
   recipientMode: "locked" | "free";
   recipient: string;
   consumed?: boolean | string;
@@ -40,6 +47,27 @@ type ValidationData = {
     currency?: string;
     giftcard_type?: string;
   };
+  giftcard?: {
+    productType: string;
+    brandId: string;
+    brandName: string;
+    category: string;
+    currency: string;
+    creditAmount?: number;
+    provider: string;
+    image: string;
+  };
+  merchantValidation?: {
+    ok: boolean;
+    merchant: string;
+    acceptedBrandId: string;
+    acceptedBrandName: string;
+    requiredCurrency: string;
+    requiredAmount: number;
+    giftcardValue?: number;
+    message: string;
+    failures: string[];
+  };
   funded?: {
     nativeBalanceWei?: string;
     gasReserveWei?: string;
@@ -47,13 +75,17 @@ type ValidationData = {
 };
 
 const checkout_config = {
-  merchantName: "Mogate Demo Merchant",
-  orderId: "MG-ORDER-1007",
+  merchantName: "Starbucks Coffee",
+  orderId: "SBX-ORDER-1007",
   requestedRecipient: "0xb82C17d56dEd14A8ebbf58268140e51c46B88234" as Address,
   currency: "USD",
+  acceptedGiftcard: {
+    brandId: "379",
+    brandName: "Starbucks",
+    minValue: 40,
+  },
   items: [
-    { label: "Coffee subscription", amount: 42.5 },
-    { label: "Setup fee", amount: 7.5 },
+    { label: "Starbucks coffee card payment", amount: 40 },
   ],
   tax: 0,
   serviceFee: 0,
@@ -66,6 +98,7 @@ function App() {
   const [validation, setValidation] =
     useState<ApiResult<ValidationData> | null>(null);
   const [consumedTx, setConsumedTx] = useState("");
+  const [showSuccessDialog, setShowSuccessDialog] = useState(false);
   const [requestCode, setRequestCode] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -98,7 +131,9 @@ function App() {
     0,
   );
   const total = subtotal + checkout_config.tax + checkout_config.serviceFee;
-  const appliedDiscount = validation?.ok ? total : 0;
+  const appliedDiscount = validation?.ok
+    ? Math.min(total, validation.data?.giftcard?.creditAmount ?? total)
+    : 0;
   const remainingDue = Math.max(0, total - appliedDiscount);
 
   useEffect(() => {
@@ -111,6 +146,7 @@ function App() {
         requestedRecipient: checkout_config.requestedRecipient,
         total,
         currency: checkout_config.currency,
+        acceptedGiftcard: checkout_config.acceptedGiftcard,
       }),
     );
   }, [total]);
@@ -123,7 +159,10 @@ function App() {
     const response = await fetch(path, {
       body: JSON.stringify({
         code: code.trim(),
-        checkout: checkout_config,
+        checkout: {
+          ...checkout_config,
+          total,
+        },
       }),
       headers: { "content-type": "application/json" },
       method: "POST",
@@ -161,6 +200,7 @@ function App() {
         result.message ?? (result.ok ? "Payment submitted" : "Consume failed"),
       );
       setConsumedTx(result.txHash ?? "");
+      setShowSuccessDialog(Boolean(result.ok));
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Consume failed");
     } finally {
@@ -210,7 +250,7 @@ function App() {
           <div className="panel-head">
             <div>
               <h2>Price summary</h2>
-              <p>Editable in `checkout_config` inside this app file.</p>
+              <p>Accepts Starbucks giftcards only.</p>
             </div>
             <strong>{formatMoney(total)}</strong>
           </div>
@@ -243,7 +283,7 @@ function App() {
           <div className="request-box">
             <div>
               <strong>Request QR</strong>
-              <span>TBC: merchant request QR for app-to-app handoff.</span>
+              <span>Starbucks checkout request for app-to-app handoff.</span>
             </div>
             <PaymentCodeQr value={requestCode} size={140} />
           </div>
@@ -297,7 +337,7 @@ function App() {
             </button>
             <button
               className="primary-button"
-              disabled={!decoded || busy || Boolean(localProblem)}
+              disabled={!decoded || busy || Boolean(localProblem) || !validation?.ok}
               onClick={consumeCode}
               type="button"
             >
@@ -317,6 +357,13 @@ function App() {
         <DecodedPanel code={code.trim()} envelope={decoded} />
         <ValidationPanel validation={validation} />
       </section>
+
+      <SuccessDialog
+        open={showSuccessDialog}
+        txHash={consumedTx}
+        amount={total}
+        onClose={() => setShowSuccessDialog(false)}
+      />
     </main>
   );
 }
@@ -394,9 +441,29 @@ function ValidationPanel({
 
   if (!validation.ok) {
     return (
-      <section className="panel empty-panel error">
-        <strong>Validation failed</strong>
-        <span>{validation.message ?? "Try again with a fresh code."}</span>
+      <section className="panel error">
+        <div className="panel-head">
+          <div>
+            <h2>Giftcard rejected</h2>
+            <p>{validation.message ?? "Try again with a Starbucks giftcard."}</p>
+          </div>
+          <span className="status-pill bad">not payable</span>
+        </div>
+        {validation.data ? (
+          <dl className="detail-list">
+            <Row label="Detected brand" value={validation.data.giftcard?.brandName || "missing"} />
+            <Row label="Detected brand ID" value={validation.data.giftcard?.brandId || "missing"} />
+            <Row
+              label="Detected value"
+              value={formatGiftcardValue(validation.data.giftcard)}
+            />
+            <Row
+              label="Required"
+              value={`${validation.data.merchantValidation?.acceptedBrandName ?? "Starbucks"} ${formatMoney(validation.data.merchantValidation?.requiredAmount ?? 40)}`}
+            />
+            <Row label="Metadata URI" value={validation.data.metadataUri ?? "none"} />
+          </dl>
+        ) : null}
       </section>
     );
   }
@@ -416,7 +483,7 @@ function ValidationPanel({
       <div className="panel-head">
         <div>
           <h2>Giftcard loaded</h2>
-          <p>{data.metadata?.name ?? `Token #${data.tokenId}`}</p>
+          <p>{data.merchantValidation?.message ?? data.metadata?.name ?? `Token #${data.tokenId}`}</p>
         </div>
         <span
           className={
@@ -428,13 +495,19 @@ function ValidationPanel({
       </div>
       <dl className="detail-list">
         <Row label="Owner" value={data.owner} />
+        <Row label="Brand" value={data.giftcard?.brandName ?? "TBC"} />
+        <Row label="Brand ID" value={data.giftcard?.brandId ?? "TBC"} />
         <Row label="Recipient mode" value={data.recipientMode} />
         <Row label="Recipient" value={data.recipient} />
         <Row label="Consumed" value={String(data.consumed ?? "TBC")} />
         <Row label="Metadata URI" value={data.metadataUri ?? "none"} />
         <Row
           label="Value"
-          value={`${data.metadata?.value ?? "TBC"} ${data.metadata?.currency ?? ""}`.trim()}
+          value={formatGiftcardValue(data.giftcard)}
+        />
+        <Row
+          label="Merchant check"
+          value={data.merchantValidation?.ok ? "accepted" : "rejected"}
         />
         <Row
           label="Funded native"
@@ -443,6 +516,58 @@ function ValidationPanel({
         <Row label="Gas reserve" value={data.funded?.gasReserveWei ?? "TBC"} />
       </dl>
     </section>
+  );
+}
+
+function SuccessDialog({
+  open,
+  txHash,
+  amount,
+  onClose,
+}: {
+  open: boolean;
+  txHash: string;
+  amount: number;
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose, open]);
+
+  if (!open) return null;
+
+  return (
+    <div className="dialog-backdrop" role="presentation">
+      <section
+        aria-labelledby="success-title"
+        aria-modal="true"
+        className="success-dialog"
+        role="dialog"
+      >
+        <div>
+          <p className="eyebrow">Payment consumed</p>
+          <h2 id="success-title">Starbucks checkout paid</h2>
+          <p>
+            The giftcard NFT was consumed for {formatMoney(amount)} and moved to
+            the merchant recipient.
+          </p>
+        </div>
+        {txHash ? (
+          <div className="tx-box">
+            <span>Transaction</span>
+            <code>{txHash}</code>
+          </div>
+        ) : null}
+        <button className="primary-button" onClick={onClose} type="button">
+          Done
+        </button>
+      </section>
+    </div>
   );
 }
 
@@ -466,6 +591,11 @@ function formatMoney(amount: number) {
     currency: checkout_config.currency,
     style: "currency",
   }).format(amount);
+}
+
+function formatGiftcardValue(giftcard: ValidationData["giftcard"] | undefined) {
+  if (!giftcard || typeof giftcard.creditAmount !== "number") return "TBC";
+  return `${formatMoney(giftcard.creditAmount)} ${giftcard.currency}`.trim();
 }
 
 async function scanWithBarcodeDetector(bitmap: ImageBitmap) {

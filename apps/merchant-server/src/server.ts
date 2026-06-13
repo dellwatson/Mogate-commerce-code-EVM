@@ -89,6 +89,7 @@ if (!merchantExecutor) {
 async function validate(input: unknown) {
   try {
     const envelope = getEnvelope(input);
+    const checkoutRules = getCheckoutGiftcardRules(input);
 
     const owner = await publicClient.readContract({
       address: envelope.intent.collection,
@@ -99,21 +100,43 @@ async function validate(input: unknown) {
 
     const tokenUri = await readTokenUri(envelope.intent.collection, envelope.intent.tokenId);
     const metadata = await readTokenMetadata(tokenUri);
+    const giftcard = extractGiftcardMetadata(metadata);
+    const merchantValidation = validateGiftcardForCheckout(giftcard, checkoutRules);
     const gatewayState = await readGatewayState(envelope);
     const funded = await readFundedState(envelope.intent.collection, envelope.intent.tokenId);
     const requestedRecipient = getRequestedRecipient(input);
     const recipientMatchesRequest = recipientMatches(envelope, requestedRecipient);
     const holderSignatureCheck = await verifyHolderSignature(envelope);
+    const holderMatchesOwner = String(owner).toLowerCase() === envelope.intent.holder.toLowerCase();
+    const consumed = gatewayState.consumed === true;
+    const validationFailures = [
+      ...merchantValidation.failures,
+      ...(recipientMatchesRequest ? [] : ['payment code recipient does not match merchant recipient']),
+      ...(holderMatchesOwner ? [] : [`current NFT owner is ${owner}, expected holder ${envelope.intent.holder}`]),
+      ...(holderSignatureCheck.ok ? [] : [holderSignatureCheck.message]),
+      ...(consumed ? ['payment code has already been consumed'] : []),
+    ];
+    const ok =
+      merchantValidation.ok &&
+      recipientMatchesRequest &&
+      holderMatchesOwner &&
+      holderSignatureCheck.ok &&
+      !consumed;
 
     return {
-      ok: true,
+      ok,
+      message: ok
+        ? 'Giftcard accepted for this Starbucks checkout.'
+        : `Giftcard rejected for this checkout: ${validationFailures.join('; ')}.`,
       data: {
         tokenId: envelope.intent.tokenId.toString(),
         collection: envelope.intent.collection,
         owner,
-        holderMatchesOwner: String(owner).toLowerCase() === envelope.intent.holder.toLowerCase(),
+        holderMatchesOwner,
         metadataUri: tokenUri,
         metadata,
+        giftcard,
+        merchantValidation,
         recipientMode: isLockedRecipient(envelope.intent) ? 'locked' : 'free',
         recipient: isLockedRecipient(envelope.intent)
           ? envelope.intent.recipient
@@ -142,6 +165,7 @@ async function consume(input: unknown) {
 
     const envelope = getEnvelope(input);
     const requestedRecipient = getRequestedRecipient(input);
+    const checkoutRules = getCheckoutGiftcardRules(input);
     console.log('[consume] decoded payment code', {
       network: envelope.network,
       collection: envelope.intent.collection,
@@ -167,6 +191,15 @@ async function consume(input: unknown) {
 
     if (envelope.intent.visibilityPaymentCode === VisibilityPaymentCode.PrivateFHE) {
       throw new Error('Private/FHE consume belongs to the separate FHE gateway variant.');
+    }
+
+    const tokenUri = await readTokenUri(envelope.intent.collection, envelope.intent.tokenId);
+    const metadata = await readTokenMetadata(tokenUri);
+    const giftcard = extractGiftcardMetadata(metadata);
+    const merchantValidation = validateGiftcardForCheckout(giftcard, checkoutRules);
+    console.log('[consume] merchant giftcard validation', merchantValidation);
+    if (!merchantValidation.ok) {
+      throw new Error(merchantValidation.message);
     }
 
     const holderCode = await publicClient.getCode({ address: envelope.intent.holder });
@@ -230,7 +263,7 @@ async function readTokenUri(collection: Address, tokenId: bigint) {
   }
 }
 
-async function readTokenMetadata(uri: string) {
+async function readTokenMetadata(uri: string): Promise<Record<string, unknown> | undefined> {
   if (!uri) return undefined;
 
   try {
@@ -250,6 +283,175 @@ async function readTokenMetadata(uri: string) {
   }
 
   return undefined;
+}
+
+type GiftcardMetadataSummary = {
+  productType: string;
+  brandId: string;
+  brandName: string;
+  category: string;
+  currency: string;
+  creditAmount: number | undefined;
+  provider: string;
+  image: string;
+};
+
+type CheckoutGiftcardRules = {
+  merchantName: string;
+  total: number;
+  currency: string;
+  acceptedBrandId: string;
+  acceptedBrandName: string;
+  minCreditAmount: number;
+};
+
+function extractGiftcardMetadata(metadata: Record<string, unknown> | undefined): GiftcardMetadataSummary {
+  const attributes = Array.isArray(metadata?.attributes)
+    ? metadata.attributes as Array<Record<string, unknown>>
+    : [];
+  const properties = isRecord(metadata?.properties) ? metadata.properties : {};
+
+  return {
+    productType: firstString([
+      attributeValue(attributes, 'Product Type'),
+      properties.product_type,
+    ]),
+    brandId: firstString([
+      attributeValue(attributes, 'Brand ID'),
+      properties.brand_id,
+    ]),
+    brandName: firstString([
+      attributeValue(attributes, 'Brand Name'),
+      metadata?.name,
+    ]).replace(/\s+Giftcard$/i, ''),
+    category: firstString([
+      attributeValue(attributes, 'Category'),
+      properties.category,
+    ]),
+    currency: firstString([
+      attributeValue(attributes, 'Currency'),
+      properties.currency,
+    ]),
+    creditAmount: firstNumber([
+      attributeValue(attributes, 'Credit Amount'),
+      metadata?.value,
+    ]),
+    provider: firstString([
+      attributeValue(attributes, 'Giftcard Provider'),
+      properties.giftcard_provider,
+    ]),
+    image: firstString([metadata?.image]),
+  };
+}
+
+function validateGiftcardForCheckout(
+  giftcard: GiftcardMetadataSummary,
+  rules: CheckoutGiftcardRules,
+) {
+  const failures: string[] = [];
+  const brandNameMatches =
+    giftcard.brandName.toLowerCase() === rules.acceptedBrandName.toLowerCase();
+
+  if (giftcard.productType.toLowerCase() !== 'giftcard') {
+    failures.push(`product type is ${giftcard.productType || 'missing'}, expected Giftcard`);
+  }
+  if (giftcard.brandId !== rules.acceptedBrandId) {
+    failures.push(`brand ID is ${giftcard.brandId || 'missing'}, expected ${rules.acceptedBrandId}`);
+  }
+  if (!brandNameMatches) {
+    failures.push(`brand is ${giftcard.brandName || 'missing'}, expected ${rules.acceptedBrandName}`);
+  }
+  if (giftcard.currency.toUpperCase() !== rules.currency.toUpperCase()) {
+    failures.push(`currency is ${giftcard.currency || 'missing'}, expected ${rules.currency}`);
+  }
+  if (typeof giftcard.creditAmount !== 'number') {
+    failures.push('credit amount is missing');
+  } else if (giftcard.creditAmount < rules.minCreditAmount) {
+    failures.push(`credit amount is ${giftcard.creditAmount}, expected at least ${rules.minCreditAmount}`);
+  }
+
+  return {
+    ok: failures.length === 0,
+    merchant: rules.merchantName,
+    acceptedBrandId: rules.acceptedBrandId,
+    acceptedBrandName: rules.acceptedBrandName,
+    requiredCurrency: rules.currency,
+    requiredAmount: rules.minCreditAmount,
+    giftcardValue: giftcard.creditAmount,
+    message: failures.length === 0
+      ? `${giftcard.brandName} ${giftcard.currency} ${giftcard.creditAmount ?? ''} giftcard accepted.`
+      : `Giftcard rejected for this checkout: ${failures.join('; ')}.`,
+    failures,
+  };
+}
+
+function getCheckoutGiftcardRules(input: unknown): CheckoutGiftcardRules {
+  const checkout = typeof input === 'object' && input && 'checkout' in input
+    ? (input as { checkout?: Record<string, unknown> }).checkout
+    : undefined;
+  const acceptedGiftcard = isRecord(checkout?.acceptedGiftcard)
+    ? checkout.acceptedGiftcard
+    : {};
+  const items = Array.isArray(checkout?.items)
+    ? checkout.items as Array<{ amount?: unknown }>
+    : [];
+  const itemTotal = items.reduce((sum, item) => sum + numberFromUnknown(item.amount), 0);
+  const total = numberFromUnknown(checkout?.total) ||
+    itemTotal +
+      numberFromUnknown(checkout?.tax) +
+      numberFromUnknown(checkout?.serviceFee);
+
+  return {
+    merchantName: stringFromUnknown(checkout?.merchantName) || 'Merchant',
+    total,
+    currency: stringFromUnknown(checkout?.currency) || 'USD',
+    acceptedBrandId: stringFromUnknown(acceptedGiftcard.brandId) || '379',
+    acceptedBrandName: stringFromUnknown(acceptedGiftcard.brandName) || 'Starbucks',
+    minCreditAmount:
+      numberFromUnknown(acceptedGiftcard.minValue) ||
+      numberFromUnknown(acceptedGiftcard.exactValue) ||
+      total,
+  };
+}
+
+function attributeValue(attributes: Array<Record<string, unknown>>, traitType: string) {
+  const found = attributes.find((attribute) =>
+    stringFromUnknown(attribute.trait_type).toLowerCase() === traitType.toLowerCase(),
+  );
+  return found?.value;
+}
+
+function firstString(values: unknown[]) {
+  for (const value of values) {
+    const normalized = stringFromUnknown(value);
+    if (normalized) return normalized;
+  }
+  return '';
+}
+
+function firstNumber(values: unknown[]) {
+  for (const value of values) {
+    const normalized = numberFromUnknown(value);
+    if (normalized !== 0 || value === 0 || value === '0') return normalized;
+  }
+  return undefined;
+}
+
+function stringFromUnknown(value: unknown) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function numberFromUnknown(value: unknown) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 async function readGatewayState(envelope: ReturnType<typeof getEnvelope>) {
