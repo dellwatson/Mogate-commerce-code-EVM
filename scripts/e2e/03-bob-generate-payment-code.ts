@@ -1,4 +1,5 @@
 import { type Address, formatEther } from "viem";
+import { signAuthorization } from "viem/actions";
 import {
   PAYMENT_INTENT_TYPES,
   PaymentCodeGenerationMode,
@@ -110,7 +111,9 @@ async function main() {
   }
 
   const paymentCodeGateway = resolvePaymentCodeGateway(state);
+  const mogate7702Account = resolveMogate7702Account(state);
   console.log(`- paymentCodeGateway: ${paymentCodeGateway}`);
+  console.log(`- mogate7702Account: ${mogate7702Account}`);
 
   const paymentCodeSecret = createPaymentCodeSecret();
   const isFree = isUnlockedRecipient(flowConfig.paymentCode.recipient);
@@ -162,6 +165,17 @@ async function main() {
   let encoded: string;
 
   if (generationMode === PaymentCodeGenerationMode.SignatureOnly) {
+    if (mogate7702Account === ZERO_ADDRESS) {
+      throw new Error(
+        [
+          "Missing mogate7702Account implementation address.",
+          "Current offchain generation is intentionally EIP-712 + EIP-7702.",
+          "Deploy/configure Mogate7702Account first so merchant consume can use authorizationList.",
+          "This does not deploy or replace ERC721MG.",
+        ].join("\n"),
+      );
+    }
+
     const holderWallet = getWalletClient(holderRole);
     const holderSignature = await holderWallet.signTypedData({
       account: holderWallet.account,
@@ -169,6 +183,11 @@ async function main() {
       types: PAYMENT_INTENT_TYPES,
       primaryType: "PaymentIntent",
       message: intent,
+    });
+    const authorization7702 = await signAuthorization(holderWallet, {
+      account: holderWallet.account,
+      contractAddress: mogate7702Account,
+      executor: getAccount("merchantExecutor").address,
     });
 
     encoded = encodePaymentCode(
@@ -178,6 +197,7 @@ async function main() {
         intent,
         paymentCodeSecret,
         holderSignature,
+        authorization7702,
       }),
     );
   } else {
@@ -267,6 +287,14 @@ function resolvePaymentCodeGateway(state: ReturnType<typeof readStateWithRecentM
   }
 
   return gateway;
+}
+
+function resolveMogate7702Account(state: ReturnType<typeof readStateWithRecentMinted>) {
+  return (
+    configAddress(state.contracts.mogate7702Account) ??
+    configAddress(getContractAddresses(getNetworkTarget()).mogate7702Account) ??
+    ZERO_ADDRESS
+  );
 }
 
 async function ensureOnchainGenerationCanBeSubmitted(holder: Address) {

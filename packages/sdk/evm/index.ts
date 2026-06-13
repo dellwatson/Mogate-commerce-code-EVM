@@ -1,2 +1,2 @@
-export * from '../../core/evm';
+export * from '@mogate/programmable-payment-core/evm';
 export * from './merchant';

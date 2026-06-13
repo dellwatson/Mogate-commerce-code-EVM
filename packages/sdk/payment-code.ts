@@ -1,1 +1,1 @@
-export * from '../core/evm/payment-code';
+export * from '@mogate/programmable-payment-core/evm/payment-code';

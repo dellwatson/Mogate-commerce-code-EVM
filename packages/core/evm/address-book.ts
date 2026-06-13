@@ -1,10 +1,11 @@
 import { type Address, ZERO_ADDRESS } from './payment-code';
 
-export type EvmNetworkTarget = 'sepolia' | 'anvil';
+export type EvmNetworkTarget = 'sepolia' | 'arbitrumSepolia' | 'anvil';
 
 export type EvmContractAddressBook = {
   mintAuthorityGateway: Address;
   paymentCodeGateway7702: Address;
+  mogate7702Account: Address;
   nftErc721: Address;
   nftErc721mg: Address;
   nftErc721mgVA: Address;
@@ -30,8 +31,27 @@ export const evmNetworks = {
     contracts: {
       mintAuthorityGateway: '0x0E6aE325c227355219F31D37039C1bf0BfF0d8a5',
       paymentCodeGateway7702: '0xa0b23ed315aa54eac446ed418f6078f6b6c65655',
+      mogate7702Account: '0x5a5c8b5af0dcbe2aa5345b3f87bbeebf5b6f6dcb',
       nftErc721: '0x391a53086026600d9c388dd759209d937f495973',
       nftErc721mg: '0x4cf031C2ecf8ee6b08bF7ab16a49636A0FADBF9D',
+      nftErc721mgVA: ZERO_ADDRESS,
+      nftErc721mgA: ZERO_ADDRESS,
+      nftErc721mgE: ZERO_ADDRESS,
+      gasVault: '0x411d575c0381a758d7ed690d248df33c78203387',
+      centralVault: ZERO_ADDRESS,
+      mockUSDC: ZERO_ADDRESS,
+    },
+  },
+  arbitrumSepolia: {
+    codePrefix: 'arb-sep',
+    chainId: 421614n,
+    defaultRpcUrl: 'https://sepolia-rollup.arbitrum.io/rpc',
+    contracts: {
+      mintAuthorityGateway: ZERO_ADDRESS,
+      paymentCodeGateway7702: ZERO_ADDRESS,
+      mogate7702Account: ZERO_ADDRESS,
+      nftErc721: ZERO_ADDRESS,
+      nftErc721mg: ZERO_ADDRESS,
       nftErc721mgVA: ZERO_ADDRESS,
       nftErc721mgA: ZERO_ADDRESS,
       nftErc721mgE: ZERO_ADDRESS,
@@ -47,6 +67,7 @@ export const evmNetworks = {
     contracts: {
       mintAuthorityGateway: ZERO_ADDRESS,
       paymentCodeGateway7702: ZERO_ADDRESS,
+      mogate7702Account: ZERO_ADDRESS,
       nftErc721: ZERO_ADDRESS,
       nftErc721mg: ZERO_ADDRESS,
       nftErc721mgVA: ZERO_ADDRESS,

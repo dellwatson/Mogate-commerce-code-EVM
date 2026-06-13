@@ -4,7 +4,7 @@ import {
   encodePaymentCodePackageBytes,
   paymentCodeExecutionFunction,
   validatePaymentCodeEnvelope,
-} from '../../core/evm';
+} from '@mogate/programmable-payment-core/evm';
 
 export type MerchantPaymentCodeExecution = {
   envelope: PaymentCodeEnvelope;

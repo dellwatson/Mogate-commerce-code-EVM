@@ -1,4 +1,4 @@
-import { encodeAbiParameters, keccak256 } from 'viem';
+import { type SignedAuthorization, encodeAbiParameters, keccak256 } from 'viem';
 
 export type Address = `0x${string}`;
 export type Hex = `0x${string}`;
@@ -45,7 +45,7 @@ export type PaymentCodeEnvelope = {
   intent: PaymentIntent;
   paymentCodeSecret: Hex;
   holderSignature?: Hex;
-  authorization7702?: Hex;
+  authorization7702?: SignedAuthorization;
 };
 
 export const PAYMENT_INTENT_TYPES = {

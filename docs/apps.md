@@ -59,7 +59,8 @@ The current flow:
 - select an NFT
 - unwrap
 - send
-- generate a signature-only programmable payment code
+- connect MetaMask through wagmi only
+- generate an offchain programmable payment code with EIP-712 holder signature and EIP-7702 authorization
 - choose locked recipient or free/unlocked recipient
 - optionally include expiry
 - render the generated code as a QR
@@ -69,6 +70,7 @@ Environment overrides:
 - `VITE_MOGATE_NETWORK`
 - `VITE_MOGATE_COLLECTION_ADDRESS`
 - `VITE_MOGATE_PAYMENT_CODE_GATEWAY`
+- `VITE_MOGATE_7702_ACCOUNT`
 - `VITE_MOGATE_RPC_URL`
 - `VITE_MOGATE_SCAN_FROM`
 - `VITE_MOGATE_SCAN_TO`
@@ -87,6 +89,9 @@ The current flow:
 - show NFT owner, metadata, consumed state, funded balance, and gas reserve when available
 - apply the checkout total as a giftcard deduction after validation
 - pay by calling `/api/consume`, which uses the Mogate SDK on the backend
+
+The merchant app is pure web2 UI. It does not use wagmi or Privy. The backend
+holds the merchant executor private key and submits the consume transaction.
 
 ## Merchant Backend
 

@@ -16,6 +16,7 @@
     "forge:build": "forge build",
     "test": "forge test",
     "typecheck": "tsc --noEmit",
+    "deploy:payment-code": "tsx scripts/e2e/00-deploy-payment-code.ts",
     "anvil:prepare-basic": "tsx scripts/e2e/00-prepare-anvil.ts --network=anvil",
     "anvil:basic-sponsor-report": "tsx scripts/e2e/06-anvil-sponsor-variant-report.ts --network=anvil",
     "mint:giftcard": "tsx scripts/e2e/01-mint-giftcard.ts",

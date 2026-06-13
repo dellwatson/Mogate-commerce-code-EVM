@@ -11,6 +11,10 @@ import {
 import { PaymentCodeQr } from '@mogate/programmable-payment-ui';
 import './styles.css';
 
+const env = import.meta as ImportMeta & {
+  env?: Record<string, string | undefined>;
+};
+
 type ApiResult<T = unknown> = {
   ok: boolean;
   message?: string;
@@ -44,7 +48,9 @@ type ValidationData = {
 const checkout_config = {
   merchantName: 'Mogate Demo Merchant',
   orderId: 'MG-ORDER-1007',
-  requestedRecipient: '0x000000000000000000000000000000000000bEEF' as Address,
+  requestedRecipient:
+    (env.env?.VITE_MERCHANT_RECIPIENT ??
+      '0x000000000000000000000000000000000000bEEF') as Address,
   currency: 'USD',
   items: [
     { label: 'Coffee subscription', amount: 42.5 },

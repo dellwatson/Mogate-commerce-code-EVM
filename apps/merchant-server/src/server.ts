@@ -2,6 +2,8 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { config as loadEnv } from 'dotenv';
 import {
+  getAddress,
+  isAddress,
   type Address,
   type Hex,
   createPublicClient,
@@ -90,6 +92,8 @@ async function validate(input: unknown) {
     const metadata = await readTokenMetadata(tokenUri);
     const gatewayState = await readGatewayState(envelope);
     const funded = await readFundedState(envelope.intent.collection, envelope.intent.tokenId);
+    const requestedRecipient = getRequestedRecipient(input);
+    const recipientMatchesRequest = recipientMatches(envelope, requestedRecipient);
 
     return {
       ok: true,
@@ -104,6 +108,8 @@ async function validate(input: unknown) {
         recipient: isLockedRecipient(envelope.intent)
           ? envelope.intent.recipient
           : 'executor receives',
+        requestedRecipient,
+        recipientMatchesRequest,
         consumed: gatewayState.consumed,
         generated: gatewayState.generated,
         funded,
@@ -124,8 +130,18 @@ async function consume(input: unknown) {
     }
 
     const envelope = getEnvelope(input);
+    const requestedRecipient = getRequestedRecipient(input);
+    if (!recipientMatches(envelope, requestedRecipient)) {
+      throw new Error(
+        `Locked recipient mismatch. Code recipient ${envelope.intent.recipient}, merchant recipient ${requestedRecipient}.`,
+      );
+    }
+
     if (envelope.intent.visibilityPaymentCode === VisibilityPaymentCode.PrivateFHE) {
       throw new Error('Private/FHE consume belongs to the separate FHE gateway variant.');
+    }
+    if (!envelope.authorization7702) {
+      throw new Error('Payment code is missing holder EIP-7702 authorization.');
     }
 
     const accountArtifact = loadArtifact('Mogate7702Account');
@@ -137,6 +153,9 @@ async function consume(input: unknown) {
       abi: accountArtifact.abi,
       functionName,
       args: [paymentCodePackage],
+      ...(envelope.authorization7702
+        ? { authorizationList: [envelope.authorization7702] }
+        : {}),
     });
     await publicClient.waitForTransactionReceipt({ hash });
 
@@ -279,6 +298,24 @@ function getEnvelope(input: unknown) {
     ? String((input as { code?: unknown }).code)
     : '';
   return decodeAndValidateMerchantPaymentCode(code, network);
+}
+
+function getRequestedRecipient(input: unknown): Address {
+  const checkout = typeof input === 'object' && input && 'checkout' in input
+    ? (input as { checkout?: { requestedRecipient?: unknown } }).checkout
+    : undefined;
+  const value = String(checkout?.requestedRecipient ?? '');
+  if (!isAddress(value)) return ZERO_ADDRESS;
+  return getAddress(value);
+}
+
+function recipientMatches(
+  envelope: ReturnType<typeof getEnvelope>,
+  requestedRecipient: Address,
+) {
+  if (!isLockedRecipient(envelope.intent)) return true;
+  if (requestedRecipient === ZERO_ADDRESS) return false;
+  return envelope.intent.recipient.toLowerCase() === requestedRecipient.toLowerCase();
 }
 
 function loadArtifact(name: string) {

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
+  type SignedAuthorization,
   type Address,
   type Hex,
   createPublicClient,
@@ -9,6 +10,7 @@ import {
   getAddress,
   http,
   isAddress,
+  numberToHex,
 } from 'viem';
 import { useAccount } from 'wagmi';
 import {
@@ -55,6 +57,7 @@ const mogate_ui_config = {
   network: (env.env?.VITE_MOGATE_NETWORK ?? 'sepolia') as keyof typeof evmNetworks,
   collectionAddress: env.env?.VITE_MOGATE_COLLECTION_ADDRESS,
   paymentCodeGateway: env.env?.VITE_MOGATE_PAYMENT_CODE_GATEWAY,
+  mogate7702Account: env.env?.VITE_MOGATE_7702_ACCOUNT,
   scanTokenIdFrom: Number(env.env?.VITE_MOGATE_SCAN_FROM ?? 1),
   scanTokenIdTo: Number(env.env?.VITE_MOGATE_SCAN_TO ?? 24),
 };
@@ -132,6 +135,10 @@ function App() {
     mogate_ui_config.paymentCodeGateway,
     networkConfig.contracts.paymentCodeGateway7702,
   );
+  const default7702Account = safeAddress(
+    mogate_ui_config.mogate7702Account,
+    networkConfig.contracts.mogate7702Account,
+  );
   const { address: connectedAddress, isConnected } = useAccount();
   const [collectionAddress, setCollectionAddress] = useState<Address>(defaultCollection);
   const [holderAddress, setHolderAddress] = useState<Address>(
@@ -142,11 +149,14 @@ function App() {
   const [selectedTokenId, setSelectedTokenId] = useState('');
   const [sendTo, setSendTo] = useState('');
   const [recipientMode, setRecipientMode] = useState<RecipientMode>('locked');
+  const [generationRoute, setGenerationRoute] =
+    useState<PaymentCodeGenerationMode>(PaymentCodeGenerationMode.SignatureOnly);
   const [lockedRecipient, setLockedRecipient] = useState('');
   const [useExpiry, setUseExpiry] = useState(true);
   const [expiryMinutes, setExpiryMinutes] = useState('1');
   const [sponsorMode, setSponsorMode] = useState(SponsorMode.RecipientPays.toString());
   const [paymentCodeGateway, setPaymentCodeGateway] = useState<Address>(defaultGateway);
+  const [mogate7702Account, setMogate7702Account] = useState<Address>(default7702Account);
   const [paymentCode, setPaymentCode] = useState('');
   const [loadState, setLoadState] = useState<'idle' | 'loading' | 'error' | 'success'>('idle');
   const [loadMessage, setLoadMessage] = useState('');
@@ -282,8 +292,14 @@ function App() {
 
     try {
       if (!selected) throw new Error('Select an NFT first');
+      if (generationRoute !== PaymentCodeGenerationMode.SignatureOnly) {
+        throw new Error('Onchain payment-code activation is TBC in the UI. Use offchain for this Sepolia pass.');
+      }
       if (!isAddress(paymentCodeGateway) || paymentCodeGateway === ZERO_ADDRESS) {
         throw new Error('Payment-code gateway is not configured');
+      }
+      if (!isAddress(mogate7702Account) || mogate7702Account === ZERO_ADDRESS) {
+        throw new Error('Mogate 7702 account implementation is not configured');
       }
 
       const recipient =
@@ -321,16 +337,18 @@ function App() {
 
       const domain = paymentCodeDomain(networkConfig.chainId, paymentCodeGateway);
       const holderSignature = await signPaymentIntent(selected.owner, domain, intent);
+      const authorization7702 = await sign7702Authorization(mogate7702Account);
       const envelope = createSignatureOnlyEnvelope({
         network: networkConfig.codePrefix,
         paymentCodeGateway,
         intent,
         paymentCodeSecret,
         holderSignature,
+        authorization7702,
       });
 
       setPaymentCode(encodePaymentCode(envelope));
-      setCodeMessage('Payment code generated. QR is ready.');
+      setCodeMessage('Payment code generated with EIP-712 holder signature and EIP-7702 authorization. QR is ready.');
     } catch (error) {
       setCodeMessage(error instanceof Error ? error.message : 'Unable to generate payment code');
     }
@@ -357,7 +375,7 @@ function App() {
 
       <section className="notice-card" role="status">
         <strong>Mint or get NFT from scripts first.</strong>
-        <span>Use `npm run mint:giftcard -- --network=anvil` for local ERC721Basic testing, or use the Sepolia ERC721MG collection once CoFHE is live.</span>
+        <span>For Sepolia, use the existing deployed ERC721MG collection address. This app does not deploy ERC721MG.</span>
       </section>
 
       <section className="panel">
@@ -472,12 +490,31 @@ function App() {
           <div className="panel-head">
             <div>
               <h2>Generate programmable payment</h2>
-              <p>Signature-only code now. Onchain 7702 activation uses the same fields when wired.</p>
+              <p>Offchain generation signs the payment intent and the 7702 authorization. Merchant consume uses that code through the backend.</p>
             </div>
-            <span className="mode-chip">{PaymentCodeGenerationMode.SignatureOnly}</span>
+            <span className="mode-chip">{generationRoute}</span>
           </div>
 
           <div className="form-grid">
+            <fieldset className="segmented-field">
+              <legend>Generation</legend>
+              <div className="segments">
+                <button
+                  className={generationRoute === PaymentCodeGenerationMode.SignatureOnly ? 'active' : ''}
+                  onClick={() => setGenerationRoute(PaymentCodeGenerationMode.SignatureOnly)}
+                  type="button"
+                >
+                  Offchain
+                </button>
+                <button
+                  className={generationRoute === PaymentCodeGenerationMode.OnchainActivated ? 'active' : ''}
+                  onClick={() => setGenerationRoute(PaymentCodeGenerationMode.OnchainActivated)}
+                  type="button"
+                >
+                  Onchain
+                </button>
+              </div>
+            </fieldset>
             <fieldset className="segmented-field">
               <legend>Recipient</legend>
               <div className="segments">
@@ -503,6 +540,15 @@ function App() {
                 spellCheck={false}
                 value={paymentCodeGateway}
                 onChange={(event) => setPaymentCodeGateway(event.target.value as Address)}
+              />
+            </label>
+            <label className="field">
+              <span>7702 account implementation</span>
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                value={mogate7702Account}
+                onChange={(event) => setMogate7702Account(event.target.value as Address)}
               />
             </label>
             <label className="field">
@@ -648,6 +694,21 @@ async function signPaymentIntent(
   return signature as Hex;
 }
 
+async function sign7702Authorization(accountImplementation: Address): Promise<SignedAuthorization> {
+  const ethereum = getEthereum();
+  const authorization = await ethereum.request({
+    method: 'wallet_signAuthorization',
+    params: [
+      {
+        address: accountImplementation,
+        chainId: numberToHex(Number(evmNetworks[mogate_ui_config.network].chainId)),
+      },
+    ],
+  });
+
+  return authorization as SignedAuthorization;
+}
+
 async function loadMetadata(uri: string): Promise<{ name?: string; image?: string } | undefined> {
   if (!uri) return undefined;
 
@@ -673,7 +734,7 @@ async function loadMetadata(uri: string): Promise<{ name?: string; image?: strin
 function getEthereum() {
   const ethereum = (window as unknown as { ethereum?: BrowserEthereumProvider }).ethereum;
   if (!ethereum?.request) {
-    throw new Error('Browser wallet missing. Connect through Privy/wagmi or install a wallet.');
+    throw new Error('Browser wallet missing. Connect MetaMask through wagmi or install a wallet.');
   }
   return ethereum;
 }

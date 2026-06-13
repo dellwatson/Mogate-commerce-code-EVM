@@ -379,6 +379,7 @@ function tsSuffixForRecentKey(
       'gas_sponsor_vault',
       'central_vault',
       'paymentCodeGateway',
+      'mogate7702Account',
       'holder',
       'recipient',
       'executor',

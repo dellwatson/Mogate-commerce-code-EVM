@@ -59,6 +59,15 @@ async function main() {
     ? envelope.intent.recipient
     : merchantExecutor.account.address;
 
+  if (!envelope.authorization7702) {
+    throw new Error(
+      [
+        "Payment code is missing EIP-7702 authorization.",
+        "Current merchant consume must use EIP-7702, so regenerate the code with 03 after mogate7702Account is deployed/configured.",
+      ].join("\n"),
+    );
+  }
+
   console.log("05 merchant consume payment code");
   console.log(
     `- network: ${getNetworkTarget()} (chainId ${getChainId().toString()})`,
@@ -119,6 +128,7 @@ async function main() {
     abi: accountArtifact.abi,
     functionName,
     args: [paymentCodePackage],
+    authorizationList: [envelope.authorization7702],
   });
   await waitFor(hash);
   const receipt = await publicClient.getTransactionReceipt({ hash });
