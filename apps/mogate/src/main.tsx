@@ -58,12 +58,8 @@ const mogate_ui_config = {
   collectionAddress: env.env?.VITE_MOGATE_COLLECTION_ADDRESS,
   paymentCodeGateway: env.env?.VITE_MOGATE_PAYMENT_CODE_GATEWAY,
   mogate7702Account: env.env?.VITE_MOGATE_7702_ACCOUNT,
-  scanTokenIdFrom: Number(env.env?.VITE_MOGATE_SCAN_FROM ?? 1),
-  scanTokenIdTo: Number(env.env?.VITE_MOGATE_SCAN_TO ?? 60),
+  lockedRecipient: env.env?.VITE_MOGATE_LOCKED_RECIPIENT,
 };
-
-const sepoliaMogate7702Account =
-  '0x5a5c8b5af0dcbe2aa5345b3f87bbeebf5b6f6dcb' as Address;
 
 const ownerOfAbi = [
   {
@@ -147,12 +143,14 @@ function App() {
   );
   const default7702Account = safeAddress(
     mogate_ui_config.mogate7702Account,
-    networkConfig.contracts.mogate7702Account !== ZERO_ADDRESS
-      ? networkConfig.contracts.mogate7702Account
-      : mogate_ui_config.network === 'sepolia'
-        ? sepoliaMogate7702Account
-        : ZERO_ADDRESS,
+    networkConfig.contracts.mogate7702Account,
   );
+  const defaultLockedRecipient = safeAddress(
+    mogate_ui_config.lockedRecipient,
+    networkConfig.uiDefaults.lockedRecipient,
+  );
+  const scanTokenIdFrom = Number(env.env?.VITE_MOGATE_SCAN_FROM ?? networkConfig.uiDefaults.scanTokenIdFrom);
+  const scanTokenIdTo = Number(env.env?.VITE_MOGATE_SCAN_TO ?? networkConfig.uiDefaults.scanTokenIdTo);
   const { address: connectedAddress, isConnected } = useAccount();
   const [collectionAddress, setCollectionAddress] = useState<Address>(defaultCollection);
   const [holderAddress, setHolderAddress] = useState<Address>(
@@ -165,7 +163,7 @@ function App() {
   const [recipientMode, setRecipientMode] = useState<RecipientMode>('locked');
   const [generationRoute, setGenerationRoute] =
     useState<PaymentCodeGenerationMode>(PaymentCodeGenerationMode.SignatureOnly);
-  const [lockedRecipient, setLockedRecipient] = useState('');
+  const [lockedRecipient, setLockedRecipient] = useState(defaultLockedRecipient);
   const [useExpiry, setUseExpiry] = useState(true);
   const [expiryMinutes, setExpiryMinutes] = useState('1');
   const [sponsorMode, setSponsorMode] = useState(SponsorMode.RecipientPays.toString());
@@ -188,6 +186,12 @@ function App() {
       setMogate7702Account(default7702Account);
     }
   }, [default7702Account, mogate7702Account]);
+
+  useEffect(() => {
+    if ((!lockedRecipient || lockedRecipient === ZERO_ADDRESS) && defaultLockedRecipient !== ZERO_ADDRESS) {
+      setLockedRecipient(defaultLockedRecipient);
+    }
+  }, [defaultLockedRecipient, lockedRecipient]);
 
   const selected = items.find((item) => item.tokenId.toString() === selectedTokenId);
   const readClient = useMemo(
@@ -216,7 +220,7 @@ function App() {
       const holderFilter = isAddress(holderAddress) && holderAddress !== ZERO_ADDRESS
         ? getAddress(holderAddress)
         : undefined;
-      const ids = tokenIdsToScan(manualTokenId);
+      const ids = tokenIdsToScan(manualTokenId, scanTokenIdFrom, scanTokenIdTo);
       const nextItems: NftItem[] = [];
 
       await Promise.all(ids.map(async (tokenId) => {
@@ -551,7 +555,7 @@ function App() {
                 disabled={recipientMode === 'free'}
                 spellCheck={false}
                 value={lockedRecipient}
-                onChange={(event) => setLockedRecipient(event.target.value)}
+                onChange={(event) => setLockedRecipient(event.target.value as Address)}
                 placeholder="0x..."
               />
             </label>
@@ -692,9 +696,9 @@ function SkeletonList() {
   );
 }
 
-function tokenIdsToScan(manualTokenId: string) {
+function tokenIdsToScan(manualTokenId: string, scanTokenIdFrom: number, scanTokenIdTo: number) {
   const ids = new Set<bigint>();
-  for (let id = mogate_ui_config.scanTokenIdFrom; id <= mogate_ui_config.scanTokenIdTo; id += 1) {
+  for (let id = scanTokenIdFrom; id <= scanTokenIdTo; id += 1) {
     ids.add(BigInt(id));
   }
   if (/^\d+$/.test(manualTokenId.trim())) {

@@ -21,6 +21,11 @@ export type EvmNetworkConfig = {
   chainId: bigint;
   defaultRpcUrl: string;
   contracts: EvmContractAddressBook;
+  uiDefaults: {
+    lockedRecipient: Address;
+    scanTokenIdFrom: number;
+    scanTokenIdTo: number;
+  };
 };
 
 export const evmNetworks = {
@@ -41,6 +46,11 @@ export const evmNetworks = {
       centralVault: ZERO_ADDRESS,
       mockUSDC: ZERO_ADDRESS,
     },
+    uiDefaults: {
+      lockedRecipient: '0xb82C17d56dEd14A8ebbf58268140e51c46B88234',
+      scanTokenIdFrom: 1,
+      scanTokenIdTo: 60,
+    },
   },
   arbitrumSepolia: {
     codePrefix: 'arb-sep',
@@ -59,6 +69,11 @@ export const evmNetworks = {
       centralVault: ZERO_ADDRESS,
       mockUSDC: ZERO_ADDRESS,
     },
+    uiDefaults: {
+      lockedRecipient: ZERO_ADDRESS,
+      scanTokenIdFrom: 1,
+      scanTokenIdTo: 60,
+    },
   },
   anvil: {
     codePrefix: 'anvil',
@@ -76,6 +91,11 @@ export const evmNetworks = {
       gasVault: ZERO_ADDRESS,
       centralVault: ZERO_ADDRESS,
       mockUSDC: ZERO_ADDRESS,
+    },
+    uiDefaults: {
+      lockedRecipient: ZERO_ADDRESS,
+      scanTokenIdFrom: 1,
+      scanTokenIdTo: 60,
     },
   },
 } satisfies Record<EvmNetworkTarget, EvmNetworkConfig>;
