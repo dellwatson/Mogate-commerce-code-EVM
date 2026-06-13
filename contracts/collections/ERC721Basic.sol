@@ -2,6 +2,7 @@
 pragma solidity ^0.8.16;
 
 import {IMogateGasSponsorVault} from "../interfaces/IMogateGasSponsorVault.sol";
+import {ECDSA} from "../lib/ECDSA.sol";
 
 /// @title Mogate ERC721 Basic
 /// @notice Normal ERC721-compatible collection with optional direct sponsor-gas reserve.
@@ -13,7 +14,15 @@ contract ERC721Basic is IMogateGasSponsorVault {
     uint256 public nextTokenId = 1;
     address public owner;
 
+    bytes32 private constant EIP712_DOMAIN_TYPEHASH =
+        keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
+    bytes32 private constant SPONSORED_TRANSFER_TYPEHASH = keccak256(
+        "SponsoredTransfer(address collection,uint256 tokenId,address from,address to,address executor,address gasSponsor,uint256 maxGasReimbursement,uint256 nonce,uint256 deadline,uint256 chainId)"
+    );
+    bytes32 private constant VERSION_HASH = keccak256(bytes("1"));
+
     mapping(address => bool) public authorizedReimbursers;
+    mapping(address => uint256) public sponsoredTransferNonce;
     mapping(uint256 => address) private _owners;
     mapping(address => uint256) private _balances;
     mapping(uint256 => address) private _tokenApprovals;
@@ -32,11 +41,24 @@ contract ERC721Basic is IMogateGasSponsorVault {
         uint256 amount,
         bytes32 codeHash
     );
+    event SponsoredTransferExecuted(
+        uint256 indexed tokenId,
+        address indexed from,
+        address indexed to,
+        address executor,
+        address gasSponsor,
+        uint256 gasReimbursement,
+        bytes32 authorizationHash
+    );
 
     error NotOwner();
     error NotTokenOwner();
     error NotAuthorized();
+    error InvalidExecutor();
+    error InvalidGasSponsor();
     error InvalidRecipient();
+    error InvalidSignature();
+    error SponsoredTransferExpired();
     error MissingToken();
     error WrongCollection();
 
@@ -154,12 +176,7 @@ contract ERC721Basic is IMogateGasSponsorVault {
             revert NotAuthorized();
         }
 
-        delete _tokenApprovals[tokenId];
-        _balances[from] -= 1;
-        _balances[to] += 1;
-        _owners[tokenId] = to;
-
-        emit Transfer(from, to, tokenId);
+        _transfer(from, to, tokenId);
     }
 
     function safeTransferFrom(address from, address to, uint256 tokenId) external {
@@ -175,6 +192,82 @@ contract ERC721Basic is IMogateGasSponsorVault {
         transferFrom(from, to, tokenId);
     }
 
+    function sponsoredTransfer(
+        address from,
+        address to,
+        uint256 tokenId,
+        address executor,
+        address gasSponsor,
+        uint256 maxGasReimbursement,
+        uint256 deadline,
+        bytes calldata signature
+    ) external returns (uint256 reimbursed) {
+        if (to == address(0)) revert InvalidRecipient();
+        if (executor != address(0) && executor != msg.sender) revert InvalidExecutor();
+        if (deadline != 0 && block.timestamp > deadline) revert SponsoredTransferExpired();
+
+        uint256 nonce = sponsoredTransferNonce[from];
+        bytes32 authorizationHash = sponsoredTransferHash(
+            from,
+            to,
+            tokenId,
+            executor,
+            gasSponsor,
+            maxGasReimbursement,
+            nonce,
+            deadline
+        );
+
+        if (ECDSA.recover(authorizationHash, signature) != from) revert InvalidSignature();
+        sponsoredTransferNonce[from] = nonce + 1;
+
+        if (ownerOf(tokenId) != from) revert NotTokenOwner();
+        _transfer(from, to, tokenId);
+
+        if (maxGasReimbursement > 0) {
+            reimbursed = _reimburseSponsor(tokenId, msg.sender, gasSponsor, maxGasReimbursement, authorizationHash);
+        }
+
+        emit SponsoredTransferExecuted(
+            tokenId,
+            from,
+            to,
+            msg.sender,
+            gasSponsor,
+            reimbursed,
+            authorizationHash
+        );
+    }
+
+    function sponsoredTransferHash(
+        address from,
+        address to,
+        uint256 tokenId,
+        address executor,
+        address gasSponsor,
+        uint256 maxGasReimbursement,
+        uint256 nonce,
+        uint256 deadline
+    ) public view returns (bytes32) {
+        bytes32 structHash = keccak256(
+            abi.encode(
+                SPONSORED_TRANSFER_TYPEHASH,
+                address(this),
+                tokenId,
+                from,
+                to,
+                executor,
+                gasSponsor,
+                maxGasReimbursement,
+                nonce,
+                deadline,
+                block.chainid
+            )
+        );
+
+        return keccak256(abi.encodePacked("\x19\x01", _domainSeparator(), structHash));
+    }
+
     function _mint(address to, string calldata uri) internal returns (uint256 tokenId) {
         if (to == address(0)) revert InvalidRecipient();
 
@@ -184,5 +277,60 @@ contract ERC721Basic is IMogateGasSponsorVault {
         _tokenUris[tokenId] = uri;
 
         emit Transfer(address(0), to, tokenId);
+    }
+
+    function _transfer(address from, address to, uint256 tokenId) internal {
+        delete _tokenApprovals[tokenId];
+        _balances[from] -= 1;
+        _balances[to] += 1;
+        _owners[tokenId] = to;
+
+        emit Transfer(from, to, tokenId);
+    }
+
+    function _reimburseSponsor(
+        uint256 tokenId,
+        address recipient,
+        address gasSponsor,
+        uint256 amount,
+        bytes32 authorizationHash
+    ) internal returns (uint256 reimbursed) {
+        if (gasSponsor == address(this)) {
+            uint256 reserve = gasReserveOfToken[tokenId];
+            reimbursed = amount > reserve ? reserve : amount;
+
+            if (reimbursed > 0) {
+                gasReserveOfToken[tokenId] = reserve - reimbursed;
+                (bool ok,) = payable(recipient).call{value: reimbursed}("");
+                require(ok, "Gas reimbursement failed");
+            }
+
+            emit GasReimbursed(tokenId, recipient, reimbursed, authorizationHash);
+            return reimbursed;
+        }
+
+        if (gasSponsor == address(0)) revert InvalidGasSponsor();
+
+        uint256 beforeBalance = recipient.balance;
+        IMogateGasSponsorVault(gasSponsor).reimburseGas(
+            address(this),
+            tokenId,
+            recipient,
+            amount,
+            authorizationHash
+        );
+        return recipient.balance - beforeBalance;
+    }
+
+    function _domainSeparator() internal view returns (bytes32) {
+        return keccak256(
+            abi.encode(
+                EIP712_DOMAIN_TYPEHASH,
+                keccak256(bytes(name)),
+                VERSION_HASH,
+                block.chainid,
+                address(this)
+            )
+        );
     }
 }

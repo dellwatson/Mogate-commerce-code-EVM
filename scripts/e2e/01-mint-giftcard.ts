@@ -4,6 +4,7 @@ import {
   flowConfig,
   type ContractAddressBook,
   type GiftcardMetadataConfig,
+  isReservedGasSponsorType,
 } from './config';
 import {
   artifactForMintType,
@@ -48,7 +49,11 @@ async function main() {
   const artifactName = artifactForMintType(mintConfig.minty_type);
   const valueMode = metadata.giftcard_type;
   const fundingVariant = fundingVariantForMintType(mintConfig.minty_type, metadata);
-  const needsGasVault = mintConfig.reservation_type === 'vault' && sponsorGasAmount > 0n;
+  const needsReservedSponsorGas = isReservedGasSponsorType(mintConfig.sponsor_gas_type);
+  const needsGasVault =
+    needsReservedSponsorGas &&
+    mintConfig.reservation_type === 'vault' &&
+    sponsorGasAmount > 0n;
   const needsCentralVault = metadata.giftcard_type === 'funded';
 
   let centralVault =
@@ -94,6 +99,7 @@ async function main() {
   })) as bigint;
 
   if (
+    needsReservedSponsorGas &&
     mintConfig.reservation_type === 'direct-NFT' &&
     canUseDirectNftReserve(mintConfig.minty_type) &&
     sponsorGasAmount > 0n
@@ -120,6 +126,13 @@ async function main() {
 
   if (gasSponsorVault && needsGasVault) {
     const vaultArtifact = loadArtifact('MogateGasSponsorVault');
+    await waitFor(await deployer.writeContract({
+      address: gasSponsorVault,
+      abi: vaultArtifact.abi,
+      functionName: 'setAuthorizedReimburser',
+      args: [collection, true],
+    }));
+
     const hash = await deployer.writeContract({
       address: gasSponsorVault,
       abi: vaultArtifact.abi,
@@ -128,6 +141,7 @@ async function main() {
       value: sponsorGasAmount,
     });
     await waitFor(hash);
+    console.log(`authorized collection for vault gas reimbursement: ${collection}`);
     console.log(`reserved sponsor gas in vault: ${mintConfig.sponsor_gas_eth} ETH`);
   }
 
@@ -158,8 +172,34 @@ async function main() {
 }
 
 function validateMintConfig() {
-  if (mintConfig.sponsor_gas_type === '' && mintConfig.reservation_type !== '') {
-    throw new Error('reservation_type must be "" when sponsor_gas_type is empty');
+  const usesReservedSponsorGas = isReservedGasSponsorType(mintConfig.sponsor_gas_type);
+
+  if (mintConfig.sponsor_gas_type === '') {
+    if (mintConfig.reservation_type !== '') {
+      throw new Error('reservation_type must be "" when sponsor_gas_type is empty');
+    }
+  }
+
+  if (usesReservedSponsorGas && mintConfig.reservation_type === '') {
+    throw new Error(
+      `${mintConfig.sponsor_gas_type} requires reservation_type "vault" or "direct-NFT"`,
+    );
+  }
+
+  if (!usesReservedSponsorGas && mintConfig.reservation_type !== '') {
+    throw new Error(
+      `${mintConfig.sponsor_gas_type} does not use reservation_type; use ""`,
+    );
+  }
+
+  if (usesReservedSponsorGas) {
+    const sponsorGasAmount = parseEthConfig(
+      'mint_config.sponsor_gas_eth',
+      mintConfig.sponsor_gas_eth,
+    );
+    if (sponsorGasAmount === 0n) {
+      throw new Error(`${mintConfig.sponsor_gas_type} requires sponsor_gas_eth > 0`);
+    }
   }
 
   if (
@@ -169,13 +209,6 @@ function validateMintConfig() {
     throw new Error(
       'direct-NFT reservation is supported by minty_type "erc721" or "erc721mg-VA". Use vault for plain ERC721MG.',
     );
-  }
-
-  if (
-    mintConfig.sponsor_gas_type === '7702-only' &&
-    mintConfig.reservation_type !== ''
-  ) {
-    throw new Error('7702-only has no gas reserve; use var_A-7702 for reimbursement');
   }
 
   if (isTbcCollection(mintConfig.minty_type)) {

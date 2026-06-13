@@ -30,11 +30,13 @@ Mint config lives in `scripts/e2e/config.ts`.
 For Anvil, use `minty_type: "erc721"` only. `ERC721MG` and `ERC721MG-VA`
 require Sepolia/a real CoFHE environment.
 
+`01-mint-giftcard` uses this switchboard directly:
+
 ```ts
 mint_config: {
   minty_type: "erc721",
-  sponsor_gas_type: "",
-  reservation_type: "",
+  sponsor_gas_type: "var_A",
+  reservation_type: "vault",
   metadata_uri: "...",
   metadata_obj: {
     giftcard_type: "voucher",
@@ -53,6 +55,22 @@ mint_config: {
   sponsor_gas_eth: "0.003",
 }
 ```
+
+Valid sponsor/reservation combinations:
+
+| case | sponsor_gas_type | reservation_type | reserve created at mint |
+| --- | --- | --- | --- |
+| no sponsor | `""` | `""` | no |
+| var_A vault | `"var_A"` | `"vault"` | yes |
+| var_A direct-NFT | `"var_A"` | `"direct-NFT"` | yes |
+| var_A-7702 vault | `"var_A-7702"` | `"vault"` | yes |
+| var_A-7702 direct-NFT | `"var_A-7702"` | `"direct-NFT"` | yes |
+| 7702-only | `"7702-only"` | `""` | no |
+| var_B | `"var_B"` | `""` | no |
+
+The six non-empty sponsor variants are exported from config as
+`sponsorGasVariantCases`. `reservation_type` is only valid for `var_A` and
+`var_A-7702`; `7702-only`, `var_B`, and no-sponsor must keep it empty.
 
 For direct ERC721MG minting, either:
 
@@ -88,6 +106,32 @@ Run the ERC721Basic six-sponsor-variant report on Anvil:
 
 ```bash
 npm run anvil:basic-sponsor-report
+```
+
+Run the focused reserve-backed sponsor-gas flow on Anvil:
+
+```bash
+npm run anvil:prepare-basic
+npm run mint:giftcard -- --network=anvil
+npm run transfer:alice-to-bob -- --network=anvil
+npm run sponsor:gas-balance -- --network=anvil
+npm run transfer:bob-sponsored -- --network=anvil
+```
+
+`transfer:alice-to-bob` is only the normal ownership handoff. The sponsor-system
+test is `transfer:bob-sponsored`, and that route is specifically for
+`var_A + vault`, `var_A + direct-NFT`, `var_A-7702 + vault`, or
+`var_A-7702 + direct-NFT`. Bob is reset to `0` native gas on Anvil, signs the
+sponsored transfer authorization, and a funded executor submits the transaction
+while being reimbursed from the configured giftcard gas reserve. `7702-only` and
+`var_B` are different methods from `docs/SPONSOR_GAS_VARIANTS.md`, not failed
+reserve-backed tests: `7702-only` is raw delegated execution/policy
+investigation, and `var_B` is the next-person/merchant-pays flow.
+
+Read the configured sponsor-gas reserve without transferring:
+
+```bash
+npm run sponsor:gas-balance -- --network=anvil
 ```
 
 Deploy ERC721MG:

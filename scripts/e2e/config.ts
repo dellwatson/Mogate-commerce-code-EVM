@@ -42,7 +42,13 @@ export type SponsorGasType =
   | "var_A-7702"
   | "7702-only"
   | "var_B";
-export type ReservationType = "" | "direct-NFT" | "vault"; // for var_A sponsor
+export type ReservedGasSponsorType = "var_A" | "var_A-7702";
+export type ReservationType = "" | "direct-NFT" | "vault"; // only for var_A / var_A-7702
+export type SponsorGasVariantCase = {
+  label: string;
+  sponsor_gas_type: Exclude<SponsorGasType, "">;
+  reservation_type: ReservationType;
+};
 export type InitialTransferGasMode = "no-sponsor" | "sponsor-gas-tbc";
 export type PaymentCodeRecipientMode = "locked" | "free";
 export type VisibilityConfig = "auto" | VisibilityPaymentCode;
@@ -73,6 +79,45 @@ export type Erc721mgMintConfig = {
   cipher_ref: string;
   key_handle: string;
 };
+
+export const sponsorGasVariantCases = [
+  {
+    label: "var_A vault",
+    sponsor_gas_type: "var_A",
+    reservation_type: "vault",
+  },
+  {
+    label: "var_A direct-NFT",
+    sponsor_gas_type: "var_A",
+    reservation_type: "direct-NFT",
+  },
+  {
+    label: "var_A-7702 vault",
+    sponsor_gas_type: "var_A-7702",
+    reservation_type: "vault",
+  },
+  {
+    label: "var_A-7702 direct-NFT",
+    sponsor_gas_type: "var_A-7702",
+    reservation_type: "direct-NFT",
+  },
+  {
+    label: "7702-only",
+    sponsor_gas_type: "7702-only",
+    reservation_type: "",
+  },
+  {
+    label: "var_B",
+    sponsor_gas_type: "var_B",
+    reservation_type: "",
+  },
+] as const satisfies readonly SponsorGasVariantCase[];
+
+export function isReservedGasSponsorType(
+  sponsorGasType: SponsorGasType,
+): sponsorGasType is ReservedGasSponsorType {
+  return sponsorGasType === "var_A" || sponsorGasType === "var_A-7702";
+}
 
 export const programmablePaymentConfig = {
   network: {
@@ -137,10 +182,13 @@ export const programmablePaymentConfig = {
   // minty_type: "erc721" | "erc721mg" | "erc721mg-VA" | "erc721mg-A" | "erc721mg-E"
   // sponsor_gas_type: "" | "var_A" | "var_A-7702" | "7702-only" | "var_B"
   // reservation_type: "" | "direct-NFT" | "vault"
+  // Valid sponsor matrix: no-sponsor, var_A+vault, var_A+direct-NFT,
+  // var_A-7702+vault, var_A-7702+direct-NFT, 7702-only, var_B.
+  // The six non-empty sponsor variants are exported as sponsorGasVariantCases.
   mint_config: {
     minty_type: "erc721" as MintyType,
-    sponsor_gas_type: "var_B" as SponsorGasType,
-    reservation_type: "" as ReservationType,
+    sponsor_gas_type: "var_A" as SponsorGasType,
+    reservation_type: "vault" as ReservationType,
     metadata_uri:
       "https://encorestatic.com/b/1v3tm0kb0mg6uavp66q0/giftcard_71_1780400738869.json",
     metadata_obj: {

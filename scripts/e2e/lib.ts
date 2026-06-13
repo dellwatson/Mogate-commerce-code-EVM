@@ -8,6 +8,7 @@ import {
   createPublicClient,
   createWalletClient,
   defineChain,
+  formatEther,
   getContract,
   http,
   parseEther,
@@ -49,6 +50,17 @@ export type FlowState = {
     generationMode: string;
     holder: Address;
   };
+};
+
+export type SponsorGasBalance = {
+  sponsorGasType: string;
+  reservationType: string;
+  collection: Address;
+  tokenId: string;
+  location: 'none' | 'vault' | 'direct-NFT';
+  sponsorAddress?: Address;
+  amountWei: bigint;
+  amountEth: string;
 };
 
 export function getNetworkTarget(): NetworkTarget {
@@ -339,6 +351,97 @@ export function getGasSponsorVaultContract(address: Address) {
     address,
     abi: artifact.abi,
     client: publicClient,
+  });
+}
+
+export async function readCurrentSponsorGasBalance(): Promise<SponsorGasBalance> {
+  const state = readState();
+  if (!state.giftcard) {
+    throw new Error('Missing minted giftcard. Run mint:giftcard first.');
+  }
+
+  return readSponsorGasBalance({
+    collection: state.giftcard.collection,
+    mintyType: state.giftcard.mintyType,
+    tokenId: BigInt(state.giftcard.tokenId),
+  });
+}
+
+export async function readSponsorGasBalance(input: {
+  collection: Address;
+  mintyType: MintyType | string;
+  tokenId: bigint;
+}): Promise<SponsorGasBalance> {
+  const publicClient = getPublicClient();
+  const state = readState();
+  const target = getNetworkTarget();
+  const addressBook = getContractAddresses(target);
+  const reservationType = flowConfig.mint_config.reservation_type;
+  const base = {
+    sponsorGasType: flowConfig.mint_config.sponsor_gas_type || 'none',
+    reservationType: reservationType || 'none',
+    collection: input.collection,
+    tokenId: input.tokenId.toString(),
+  };
+
+  if (reservationType === 'direct-NFT') {
+    const nftArtifact = loadArtifact(artifactForMintType(input.mintyType));
+    const amountWei = (await publicClient.readContract({
+      address: input.collection,
+      abi: nftArtifact.abi,
+      functionName: 'gasReserve',
+      args: [input.collection, input.tokenId],
+    })) as bigint;
+
+    return {
+      ...base,
+      location: 'direct-NFT',
+      sponsorAddress: input.collection,
+      amountWei,
+      amountEth: formatEther(amountWei),
+    };
+  }
+
+  if (reservationType === 'vault') {
+    const gasSponsorVault =
+      state.contracts.gasSponsorVault ??
+      configAddress(addressBook.gasSponsorVault);
+    if (!gasSponsorVault) {
+      throw new Error('Missing gasSponsorVault for vault sponsor balance');
+    }
+
+    const vaultArtifact = loadArtifact('MogateGasSponsorVault');
+    const amountWei = (await publicClient.readContract({
+      address: gasSponsorVault,
+      abi: vaultArtifact.abi,
+      functionName: 'gasReserve',
+      args: [input.collection, input.tokenId],
+    })) as bigint;
+
+    return {
+      ...base,
+      location: 'vault',
+      sponsorAddress: gasSponsorVault,
+      amountWei,
+      amountEth: formatEther(amountWei),
+    };
+  }
+
+  return {
+    ...base,
+    location: 'none',
+    amountWei: 0n,
+    amountEth: '0',
+  };
+}
+
+export async function setAnvilNativeBalance(address: Address, hexWei: `0x${string}`) {
+  if (getNetworkTarget() !== 'anvil') return;
+
+  const publicClient = getPublicClient();
+  await (publicClient as { request: (args: { method: string; params: unknown[] }) => Promise<unknown> }).request({
+    method: 'anvil_setBalance',
+    params: [address, hexWei],
   });
 }
 
