@@ -367,10 +367,10 @@ input:disabled {
 }
 
 .code-output {
-  align-items: stretch;
+  align-items: start;
   display: grid;
   gap: 14px;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .code-output textarea {

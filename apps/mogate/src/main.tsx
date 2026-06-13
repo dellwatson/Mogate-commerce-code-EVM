@@ -522,7 +522,7 @@ function App() {
           <div className="panel-head">
             <div>
               <h2>Generate programmable payment</h2>
-              <p>Offchain generation signs the payment intent and the 7702 authorization. Merchant consume uses that code through the backend.</p>
+              <p>Offchain generation signs the EIP-712 payment intent. Merchant consume uses the backend and requires the holder account to be available through the 7702 execution path.</p>
             </div>
             <span className="mode-chip">{generationRoute}</span>
           </div>
@@ -628,7 +628,7 @@ function App() {
 
           {paymentCode ? (
             <div className="code-output">
-              <PaymentCodeQr value={paymentCode} />
+              <PaymentCodeQr value={paymentCode} size={420} />
               <textarea readOnly spellCheck={false} value={paymentCode} />
             </div>
           ) : null}

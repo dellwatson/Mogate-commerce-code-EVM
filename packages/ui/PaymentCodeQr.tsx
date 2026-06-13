@@ -21,8 +21,8 @@ export function PaymentCodeQr({ value, size = 192, className }: PaymentCodeQrPro
 
       const dataUrl = await QRCode.toDataURL(value, {
         width: size,
-        margin: 1,
-        errorCorrectionLevel: 'M',
+        margin: 2,
+        errorCorrectionLevel: 'L',
       });
 
       if (!cancelled) setSrc(dataUrl);

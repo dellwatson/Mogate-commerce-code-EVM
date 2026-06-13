@@ -140,8 +140,16 @@ async function consume(input: unknown) {
     if (envelope.intent.visibilityPaymentCode === VisibilityPaymentCode.PrivateFHE) {
       throw new Error('Private/FHE consume belongs to the separate FHE gateway variant.');
     }
-    if (!envelope.authorization7702) {
-      throw new Error('Payment code is missing holder EIP-7702 authorization.');
+
+    const holderCode = await publicClient.getCode({ address: envelope.intent.holder });
+    const holderAlreadyDelegated = Boolean(holderCode && holderCode !== '0x');
+    if (!envelope.authorization7702 && !holderAlreadyDelegated) {
+      throw new Error(
+        [
+          'Payment code is EIP-712-only and the holder account has no EIP-7702 delegation onchain.',
+          'The backend can submit/pay the transaction, but it cannot execute as the holder unless the code includes a holder-signed 7702 authorization or the holder account is already delegated.',
+        ].join(' '),
+      );
     }
 
     const accountArtifact = loadArtifact('Mogate7702Account');

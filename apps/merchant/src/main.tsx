@@ -1,15 +1,16 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { createRoot } from 'react-dom/client';
-import type { Address } from 'viem';
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import type { Address } from "viem";
+import jsQR from "jsqr";
 import {
   type PaymentCodeEnvelope,
   decodePaymentCode,
   isExpired,
   isLockedRecipient,
   validatePaymentCodeEnvelope,
-} from '@mogate/programmable-payment-sdk/payment-code';
-import { PaymentCodeQr } from '@mogate/programmable-payment-ui';
-import './styles.css';
+} from "@mogate/programmable-payment-sdk/payment-code";
+import { PaymentCodeQr } from "@mogate/programmable-payment-ui";
+import "./styles.css";
 
 const env = import.meta as ImportMeta & {
   env?: Record<string, string | undefined>;
@@ -27,7 +28,7 @@ type ValidationData = {
   collection: Address;
   owner: Address;
   holderMatchesOwner: boolean;
-  recipientMode: 'locked' | 'free';
+  recipientMode: "locked" | "free";
   recipient: string;
   consumed?: boolean | string;
   metadataUri?: string;
@@ -46,27 +47,26 @@ type ValidationData = {
 };
 
 const checkout_config = {
-  merchantName: 'Mogate Demo Merchant',
-  orderId: 'MG-ORDER-1007',
-  requestedRecipient:
-    (env.env?.VITE_MERCHANT_RECIPIENT ??
-      '0x000000000000000000000000000000000000bEEF') as Address,
-  currency: 'USD',
+  merchantName: "Mogate Demo Merchant",
+  orderId: "MG-ORDER-1007",
+  requestedRecipient: "0xb82C17d56dEd14A8ebbf58268140e51c46B88234" as Address,
+  currency: "USD",
   items: [
-    { label: 'Coffee subscription', amount: 42.5 },
-    { label: 'Setup fee', amount: 7.5 },
+    { label: "Coffee subscription", amount: 42.5 },
+    { label: "Setup fee", amount: 7.5 },
   ],
   tax: 0,
   serviceFee: 0,
 };
 
 function App() {
-  const [code, setCode] = useState('');
-  const [status, setStatus] = useState('');
+  const [code, setCode] = useState("");
+  const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
-  const [validation, setValidation] = useState<ApiResult<ValidationData> | null>(null);
-  const [consumedTx, setConsumedTx] = useState('');
-  const [requestCode, setRequestCode] = useState('');
+  const [validation, setValidation] =
+    useState<ApiResult<ValidationData> | null>(null);
+  const [consumedTx, setConsumedTx] = useState("");
+  const [requestCode, setRequestCode] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const decoded = useMemo(() => {
@@ -81,36 +81,43 @@ function App() {
   }, [code]);
 
   const localProblem = useMemo(() => {
-    if (!code.trim()) return '';
-    if (!decoded) return 'Invalid Mogate payment code';
+    if (!code.trim()) return "";
+    if (!decoded) return "Invalid Mogate payment code";
     try {
       validatePaymentCodeEnvelope(decoded);
-      return '';
+      return "";
     } catch (error) {
-      return error instanceof Error ? error.message : 'Invalid Mogate payment code';
+      return error instanceof Error
+        ? error.message
+        : "Invalid Mogate payment code";
     }
   }, [code, decoded]);
 
-  const subtotal = checkout_config.items.reduce((sum, item) => sum + item.amount, 0);
+  const subtotal = checkout_config.items.reduce(
+    (sum, item) => sum + item.amount,
+    0,
+  );
   const total = subtotal + checkout_config.tax + checkout_config.serviceFee;
   const appliedDiscount = validation?.ok ? total : 0;
   const remainingDue = Math.max(0, total - appliedDiscount);
 
   useEffect(() => {
-    setRequestCode(JSON.stringify({
-      type: 'mogate-payment-request',
-      status: 'TBC',
-      orderId: checkout_config.orderId,
-      merchant: checkout_config.merchantName,
-      requestedRecipient: checkout_config.requestedRecipient,
-      total,
-      currency: checkout_config.currency,
-    }));
+    setRequestCode(
+      JSON.stringify({
+        type: "mogate-payment-request",
+        status: "TBC",
+        orderId: checkout_config.orderId,
+        merchant: checkout_config.merchantName,
+        requestedRecipient: checkout_config.requestedRecipient,
+        total,
+        currency: checkout_config.currency,
+      }),
+    );
   }, [total]);
 
   async function callApi<T>(path: string): Promise<ApiResult<T>> {
     if (!decoded) {
-      throw new Error('Paste or scan a valid Mogate payment code first');
+      throw new Error("Paste or scan a valid Mogate payment code first");
     }
 
     const response = await fetch(path, {
@@ -118,25 +125,27 @@ function App() {
         code: code.trim(),
         checkout: checkout_config,
       }),
-      headers: { 'content-type': 'application/json' },
-      method: 'POST',
+      headers: { "content-type": "application/json" },
+      method: "POST",
     });
 
-    return await response.json() as ApiResult<T>;
+    return (await response.json()) as ApiResult<T>;
   }
 
   async function validateCode() {
     setBusy(true);
-    setStatus('');
+    setStatus("");
     setValidation(null);
-    setConsumedTx('');
+    setConsumedTx("");
 
     try {
-      const result = await callApi<ValidationData>('/api/validate');
+      const result = await callApi<ValidationData>("/api/validate");
       setValidation(result);
-      setStatus(result.message ?? (result.ok ? 'Giftcard loaded' : 'Validation failed'));
+      setStatus(
+        result.message ?? (result.ok ? "Giftcard loaded" : "Validation failed"),
+      );
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : 'Validation failed');
+      setStatus(error instanceof Error ? error.message : "Validation failed");
     } finally {
       setBusy(false);
     }
@@ -144,14 +153,16 @@ function App() {
 
   async function consumeCode() {
     setBusy(true);
-    setStatus('');
+    setStatus("");
 
     try {
-      const result = await callApi<ValidationData>('/api/consume');
-      setStatus(result.message ?? (result.ok ? 'Payment submitted' : 'Consume failed'));
-      setConsumedTx(result.txHash ?? '');
+      const result = await callApi<ValidationData>("/api/consume");
+      setStatus(
+        result.message ?? (result.ok ? "Payment submitted" : "Consume failed"),
+      );
+      setConsumedTx(result.txHash ?? "");
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : 'Consume failed');
+      setStatus(error instanceof Error ? error.message : "Consume failed");
     } finally {
       setBusy(false);
     }
@@ -159,27 +170,24 @@ function App() {
 
   async function scanUploadedQr(file: File | undefined) {
     if (!file) return;
-    setStatus('');
+    setStatus("");
 
     try {
-      const Detector = (window as unknown as {
-        BarcodeDetector?: new (options: { formats: string[] }) => {
-          detect: (image: ImageBitmap) => Promise<Array<{ rawValue: string }>>;
-        };
-      }).BarcodeDetector;
-      if (!Detector) {
-        throw new Error('QR image scanning is not available in this browser. Paste the code instead.');
-      }
-
       const bitmap = await createImageBitmap(file);
-      const detector = new Detector({ formats: ['qr_code'] });
-      const [first] = await detector.detect(bitmap);
-      bitmap.close();
-      if (!first?.rawValue) throw new Error('No QR code found in image');
-      setCode(first.rawValue);
-      setStatus('QR code scanned');
+      try {
+        const rawValue =
+          (await scanWithBarcodeDetector(bitmap)) ?? scanWithJsQr(bitmap);
+        if (!rawValue) throw new Error("No QR code found in image");
+
+        setCode(normalizeScannedCode(rawValue));
+        setValidation(null);
+        setConsumedTx("");
+        setStatus("QR code scanned");
+      } finally {
+        bitmap.close();
+      }
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : 'QR scan failed');
+      setStatus(error instanceof Error ? error.message : "QR scan failed");
     }
   }
 
@@ -189,7 +197,10 @@ function App() {
         <div>
           <p className="eyebrow">Merchant app</p>
           <h1>{checkout_config.merchantName}</h1>
-          <p>Walletless checkout. The backend holds the merchant executor key and consumes through the Mogate SDK.</p>
+          <p>
+            Walletless checkout. The backend holds the merchant executor key and
+            consumes through the Mogate SDK.
+          </p>
         </div>
         <span className="badge">SSR/server consume ready</span>
       </section>
@@ -253,7 +264,7 @@ function App() {
               onChange={(event) => {
                 setCode(event.target.value);
                 setValidation(null);
-                setConsumedTx('');
+                setConsumedTx("");
               }}
               placeholder="sep:MGPC1:..."
               spellCheck={false}
@@ -262,7 +273,11 @@ function App() {
           </label>
 
           <div className="button-row">
-            <button className="secondary-button" onClick={() => fileInputRef.current?.click()} type="button">
+            <button
+              className="secondary-button"
+              onClick={() => fileInputRef.current?.click()}
+              type="button"
+            >
               Upload QR
             </button>
             <input
@@ -272,34 +287,54 @@ function App() {
               type="file"
               onChange={(event) => scanUploadedQr(event.target.files?.[0])}
             />
-            <button className="secondary-button" disabled={!decoded || busy} onClick={validateCode} type="button">
+            <button
+              className="secondary-button"
+              disabled={!decoded || busy}
+              onClick={validateCode}
+              type="button"
+            >
               Validate
             </button>
-            <button className="primary-button" disabled={!decoded || busy || Boolean(localProblem)} onClick={consumeCode} type="button">
+            <button
+              className="primary-button"
+              disabled={!decoded || busy || Boolean(localProblem)}
+              onClick={consumeCode}
+              type="button"
+            >
               Pay
             </button>
           </div>
 
           {localProblem ? <p className="problem-line">{localProblem}</p> : null}
           {status ? <p className="inline-status">{status}</p> : null}
-          {consumedTx ? <p className="inline-status">Tx: {consumedTx}</p> : null}
+          {consumedTx ? (
+            <p className="inline-status">Tx: {consumedTx}</p>
+          ) : null}
         </section>
       </div>
 
       <section className="details-grid">
-        <DecodedPanel envelope={decoded} />
+        <DecodedPanel code={code.trim()} envelope={decoded} />
         <ValidationPanel validation={validation} />
       </section>
     </main>
   );
 }
 
-function DecodedPanel({ envelope }: { envelope: PaymentCodeEnvelope | null }) {
+function DecodedPanel({
+  code,
+  envelope,
+}: {
+  code: string;
+  envelope: PaymentCodeEnvelope | null;
+}) {
   if (!envelope) {
     return (
       <section className="panel empty-panel">
         <strong>No payment code loaded</strong>
-        <span>Paste a code or upload a QR screenshot to preview token details.</span>
+        <span>
+          Paste a code or upload a QR screenshot to preview token details.
+        </span>
       </section>
     );
   }
@@ -309,29 +344,50 @@ function DecodedPanel({ envelope }: { envelope: PaymentCodeEnvelope | null }) {
       <div className="panel-head">
         <div>
           <h2>Code detail</h2>
-          <p>{isLockedRecipient(envelope.intent) ? 'Locked recipient' : 'Free/unlocked recipient'}</p>
+          <p>
+            {isLockedRecipient(envelope.intent)
+              ? "Locked recipient"
+              : "Free/unlocked recipient"}
+          </p>
         </div>
-        <PaymentCodeQr value={`${envelope.network}:MGPC1:${envelope.intent.tokenId.toString()}`} size={96} />
+        <PaymentCodeQr value={code} size={176} />
       </div>
       <dl className="detail-list">
         <Row label="Network" value={envelope.network} />
         <Row label="Collection" value={envelope.intent.collection} />
         <Row label="Token ID" value={envelope.intent.tokenId.toString()} />
         <Row label="Holder" value={envelope.intent.holder} />
-        <Row label="Recipient" value={isLockedRecipient(envelope.intent) ? envelope.intent.recipient : 'free: executor receives'} />
+        <Row
+          label="Recipient"
+          value={
+            isLockedRecipient(envelope.intent)
+              ? envelope.intent.recipient
+              : "free: executor receives"
+          }
+        />
         <Row label="Expiry" value={expiryLabel(envelope)} />
-        <Row label="Sponsor mode" value={envelope.intent.sponsorMode.toString()} />
+        <Row
+          label="Sponsor mode"
+          value={envelope.intent.sponsorMode.toString()}
+        />
       </dl>
     </section>
   );
 }
 
-function ValidationPanel({ validation }: { validation: ApiResult<ValidationData> | null }) {
+function ValidationPanel({
+  validation,
+}: {
+  validation: ApiResult<ValidationData> | null;
+}) {
   if (!validation) {
     return (
       <section className="panel empty-panel">
         <strong>Validation not run</strong>
-        <span>Validation loads owner, metadata, consumed state, and funded/gas info when available.</span>
+        <span>
+          Validation loads owner, metadata, consumed state, and funded/gas info
+          when available.
+        </span>
       </section>
     );
   }
@@ -340,7 +396,7 @@ function ValidationPanel({ validation }: { validation: ApiResult<ValidationData>
     return (
       <section className="panel empty-panel error">
         <strong>Validation failed</strong>
-        <span>{validation.message ?? 'Try again with a fresh code.'}</span>
+        <span>{validation.message ?? "Try again with a fresh code."}</span>
       </section>
     );
   }
@@ -362,19 +418,29 @@ function ValidationPanel({ validation }: { validation: ApiResult<ValidationData>
           <h2>Giftcard loaded</h2>
           <p>{data.metadata?.name ?? `Token #${data.tokenId}`}</p>
         </div>
-        <span className={data.holderMatchesOwner ? 'status-pill ok' : 'status-pill bad'}>
-          {data.holderMatchesOwner ? 'holder valid' : 'holder mismatch'}
+        <span
+          className={
+            data.holderMatchesOwner ? "status-pill ok" : "status-pill bad"
+          }
+        >
+          {data.holderMatchesOwner ? "holder valid" : "holder mismatch"}
         </span>
       </div>
       <dl className="detail-list">
         <Row label="Owner" value={data.owner} />
         <Row label="Recipient mode" value={data.recipientMode} />
         <Row label="Recipient" value={data.recipient} />
-        <Row label="Consumed" value={String(data.consumed ?? 'TBC')} />
-        <Row label="Metadata URI" value={data.metadataUri ?? 'none'} />
-        <Row label="Value" value={`${data.metadata?.value ?? 'TBC'} ${data.metadata?.currency ?? ''}`.trim()} />
-        <Row label="Funded native" value={data.funded?.nativeBalanceWei ?? 'TBC'} />
-        <Row label="Gas reserve" value={data.funded?.gasReserveWei ?? 'TBC'} />
+        <Row label="Consumed" value={String(data.consumed ?? "TBC")} />
+        <Row label="Metadata URI" value={data.metadataUri ?? "none"} />
+        <Row
+          label="Value"
+          value={`${data.metadata?.value ?? "TBC"} ${data.metadata?.currency ?? ""}`.trim()}
+        />
+        <Row
+          label="Funded native"
+          value={data.funded?.nativeBalanceWei ?? "TBC"}
+        />
+        <Row label="Gas reserve" value={data.funded?.gasReserveWei ?? "TBC"} />
       </dl>
     </section>
   );
@@ -390,19 +456,60 @@ function Row({ label, value }: { label: string; value: string }) {
 }
 
 function expiryLabel(envelope: PaymentCodeEnvelope) {
-  if (envelope.intent.expiry === 0n) return 'None';
+  if (envelope.intent.expiry === 0n) return "None";
   const date = new Date(Number(envelope.intent.expiry) * 1000);
-  return `${date.toLocaleString()}${isExpired(envelope.intent) ? ' expired' : ''}`;
+  return `${date.toLocaleString()}${isExpired(envelope.intent) ? " expired" : ""}`;
 }
 
 function formatMoney(amount: number) {
-  return new Intl.NumberFormat('en-US', {
+  return new Intl.NumberFormat("en-US", {
     currency: checkout_config.currency,
-    style: 'currency',
+    style: "currency",
   }).format(amount);
 }
 
-createRoot(document.getElementById('root')!).render(
+async function scanWithBarcodeDetector(bitmap: ImageBitmap) {
+  const Detector = (
+    window as unknown as {
+      BarcodeDetector?: new (options: { formats: string[] }) => {
+        detect: (
+          image: ImageBitmap,
+        ) => Promise<Array<{ rawValue: string }>>;
+      };
+    }
+  ).BarcodeDetector;
+
+  if (!Detector) return undefined;
+
+  try {
+    const detector = new Detector({ formats: ["qr_code"] });
+    const [first] = await detector.detect(bitmap);
+    return first?.rawValue;
+  } catch {
+    return undefined;
+  }
+}
+
+function scanWithJsQr(bitmap: ImageBitmap) {
+  const canvas = document.createElement("canvas");
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  if (!context) return undefined;
+
+  context.drawImage(bitmap, 0, 0);
+  const image = context.getImageData(0, 0, canvas.width, canvas.height);
+  const result = jsQR(image.data, image.width, image.height, {
+    inversionAttempts: "attemptBoth",
+  });
+  return result?.data;
+}
+
+function normalizeScannedCode(value: string) {
+  return value.trim().replace(/\s+/g, "");
+}
+
+createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <App />
   </React.StrictMode>,
