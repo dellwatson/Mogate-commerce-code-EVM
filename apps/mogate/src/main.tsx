@@ -39,7 +39,7 @@ type NftItem = {
   tokenId: bigint;
   owner: Address;
   tokenUri: string;
-  name: string;
+  metadataName: string | undefined;
   image: string | undefined;
   gasReserveWei: string | undefined;
   unwrapped: boolean | undefined;
@@ -61,6 +61,9 @@ const mogate_ui_config = {
   scanTokenIdFrom: Number(env.env?.VITE_MOGATE_SCAN_FROM ?? 1),
   scanTokenIdTo: Number(env.env?.VITE_MOGATE_SCAN_TO ?? 24),
 };
+
+const sepoliaMogate7702Account =
+  '0x5a5c8b5af0dcbe2aa5345b3f87bbeebf5b6f6dcb' as Address;
 
 const ownerOfAbi = [
   {
@@ -137,7 +140,11 @@ function App() {
   );
   const default7702Account = safeAddress(
     mogate_ui_config.mogate7702Account,
-    networkConfig.contracts.mogate7702Account,
+    networkConfig.contracts.mogate7702Account !== ZERO_ADDRESS
+      ? networkConfig.contracts.mogate7702Account
+      : mogate_ui_config.network === 'sepolia'
+        ? sepoliaMogate7702Account
+        : ZERO_ADDRESS,
   );
   const { address: connectedAddress, isConnected } = useAccount();
   const [collectionAddress, setCollectionAddress] = useState<Address>(defaultCollection);
@@ -168,6 +175,12 @@ function App() {
       setHolderAddress(getAddress(connectedAddress));
     }
   }, [connectedAddress]);
+
+  useEffect(() => {
+    if (mogate7702Account === ZERO_ADDRESS && default7702Account !== ZERO_ADDRESS) {
+      setMogate7702Account(default7702Account);
+    }
+  }, [default7702Account, mogate7702Account]);
 
   const selected = items.find((item) => item.tokenId.toString() === selectedTokenId);
   const readClient = useMemo(
@@ -219,7 +232,7 @@ function App() {
             tokenId,
             owner,
             tokenUri,
-            name: metadata?.name ?? `Giftcard #${tokenId.toString()}`,
+            metadataName: metadata?.name,
             image: metadata?.image,
             gasReserveWei,
             unwrapped,
@@ -440,10 +453,11 @@ function App() {
                 type="button"
               >
                 <div className="nft-media">
-                  {item.image ? <img alt={item.name} src={item.image} /> : <span>#{item.tokenId.toString()}</span>}
+                  {item.image ? <img alt={`Token #${item.tokenId.toString()}`} src={item.image} /> : <span>#{item.tokenId.toString()}</span>}
                 </div>
                 <div>
-                  <strong>{item.name}</strong>
+                  <strong>Token #{item.tokenId.toString()}</strong>
+                  {item.metadataName ? <span>{item.metadataName}</span> : null}
                   <span>{shortAddress(item.owner)}</span>
                 </div>
                 <small>{item.unwrapped ? 'unwrapped/SBT' : 'transferable'} · gas {formatWeiLabel(item.gasReserveWei)}</small>
@@ -458,7 +472,7 @@ function App() {
           <div className="panel-head">
             <div>
               <h2>NFT actions</h2>
-              <p>{selected ? `${selected.name} #${selected.tokenId.toString()}` : 'Select a loaded NFT first.'}</p>
+              <p>{selected ? `Token #${selected.tokenId.toString()}` : 'Select a loaded NFT first.'}</p>
             </div>
           </div>
 
