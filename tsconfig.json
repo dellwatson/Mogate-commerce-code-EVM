@@ -1,0 +1,31 @@
+{
+  "compilerOptions": {
+    "allowSyntheticDefaultImports": true,
+    "exactOptionalPropertyTypes": true,
+    "isolatedModules": true,
+    "jsx": "react-jsx",
+    "lib": ["DOM", "ES2022"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "noEmit": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUncheckedIndexedAccess": true,
+    "paths": {
+      "@mogate/programmable-payment-core": ["./packages/core/index.ts"],
+      "@mogate/programmable-payment-core/evm": ["./packages/core/evm/index.ts"],
+      "@mogate/programmable-payment-core/evm/address-book": ["./packages/core/evm/address-book.ts"],
+      "@mogate/programmable-payment-core/evm/payment-code": ["./packages/core/evm/payment-code.ts"],
+      "@mogate/programmable-payment-core/solana": ["./packages/core/solana/index.ts"],
+      "@mogate/programmable-payment-core/sui": ["./packages/core/sui/index.ts"],
+      "@mogate/programmable-payment-sdk": ["./packages/sdk/index.ts"],
+      "@mogate/programmable-payment-sdk/evm": ["./packages/sdk/evm/index.ts"],
+      "@mogate/programmable-payment-sdk/payment-code": ["./packages/sdk/payment-code.ts"],
+      "@mogate/programmable-payment-ui": ["./packages/ui/index.ts"]
+    },
+    "skipLibCheck": true,
+    "strict": true,
+    "target": "ES2022",
+    "useDefineForClassFields": true
+  },
+  "include": ["apps/**/*.ts", "apps/**/*.tsx", "packages/**/*.ts", "packages/**/*.tsx", "scripts/**/*.ts"]
+}

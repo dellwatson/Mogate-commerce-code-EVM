@@ -1,0 +1,13 @@
+node_modules/
+out/
+cache/
+artifacts/
+broadcast/
+.mogate-flow/
+dist/
+.DS_Store
+
+
+.env
+sample.text
+scripts/mint/sample.json
