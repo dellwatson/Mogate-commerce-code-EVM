@@ -219,7 +219,8 @@ export function isReservedGasSponsorType(
 
 export const programmablePaymentConfig = {
   network: {
-    target: "anvil" as NetworkTarget,
+    target: "sepolia" as NetworkTarget,
+    // target: "anvil" as NetworkTarget,
     codePrefix: {
       sepolia: "sep",
       arbitrumSepolia: "arb-sep",
@@ -335,22 +336,21 @@ export const programmablePaymentConfig = {
     sponsor_gas_eth: "0.003",
   },
   recent_minted: {
-    network: "anvil" as "" | NetworkTarget,
-    chainId: "31337",
-    minty_type: "erc721" as "" | MintyType,
+    network: "sepolia" as "" | NetworkTarget,
+    chainId: "11155111",
+    minty_type: "erc721mg" as "" | MintyType,
     giftcard_type: "voucher" as "" | "voucher" | "funded",
     funding_variant: "none",
-    collection: "0x4066b3aedf992980618a0aead2bb4f87a00a9f49" as Address,
-    tokenId: "2",
+    collection: "0x4cf031C2ecf8ee6b08bF7ab16a49636A0FADBF9D" as Address,
+    tokenId: "41",
     minted_to_role: "bob" as "" | MintRecipientMode,
     minted_to: "0x1A98A4C71912e31a512DCBdEc061c36E75119278" as Address,
-    current_owner: "0x1A98A4C71912e31a512DCBdEc061c36E75119278" as Address,
-    metadata_uri:
-      "https://encorestatic.com/b/1v3tm0kb0mg6uavp66q0/giftcard_71_1780400738869.json",
+    current_owner: "0xb82C17d56dEd14A8ebbf58268140e51c46B88234" as Address,
+    metadata_uri: "https://encorestatic.com/b/1v3tm0kb0mg6uavp66q0/giftcard_71_1780400738869.json",
     sponsor_gas_type: "var_A" as SponsorGasType,
     reservation_type: "direct-NFT" as ReservationType,
     sponsor_gas_eth: "0.003",
-    gas_sponsor_vault: "0xd290428e60932a34551cd385adcbb9faf8850c89" as Address,
+    gas_sponsor_vault: "0x411d575c0381a758d7ed690d248df33c78203387" as Address,
     central_vault: "0x0000000000000000000000000000000000000000" as Address,
   } satisfies RecentMintedConfig,
 
@@ -411,23 +411,21 @@ export const programmablePaymentConfig = {
   //todo: include sponsor using: reserved-gas (which is varA, etc)
 
   recent_generated_code: {
-    network: "anvil" as "" | NetworkTarget,
-    chainId: "31337",
+    network: "sepolia" as "" | NetworkTarget,
+    chainId: "11155111",
     generation_route: "offchain" as "" | PaymentCodeGenerationRoute,
-    code_file:
-      "/Users/dellwatson/Desktop/MOGATE_DEFI/mogate-programmable-payment-evm/.mogate-flow/anvil-payment-code.txt",
-    code_preview: "anvil:MGPC1:eyJuZXR3b3Jr...yZS1vbmx5In0",
-    paymentCodeGateway: "0xe2eec3443af330514e9fb6b3fa6880f56c069d8c" as Address,
-    collection: "0x4066b3aedf992980618a0aead2bb4f87a00a9f49" as Address,
-    tokenId: "2",
+    code_file: "/Users/dellwatson/Desktop/MOGATE_DEFI/mogate-programmable-payment-evm/.mogate-flow/sepolia-payment-code.txt",
+    code_preview: "sep:MGPC1:eyJuZXR3b3JrIj...JlLW9ubHkifQ",
+    paymentCodeGateway: "0xa0b23ed315aa54eac446ed418f6078f6b6c65655" as Address,
+    collection: "0x4cf031C2ecf8ee6b08bF7ab16a49636A0FADBF9D" as Address,
+    tokenId: "41",
     holder: "0x1A98A4C71912e31a512DCBdEc061c36E75119278" as Address,
     recipient: "0xb82C17d56dEd14A8ebbf58268140e51c46B88234" as Address,
     visibilityPaymentCode: 0,
     expiry: "none",
-    rulesHash:
-      "0x0000000000000000000000000000000000000000000000000000000000000000" as Hex,
-    signedSponsorMode: 2,
-    reimbursementLimitEth: "0.003",
+    rulesHash: "0x0000000000000000000000000000000000000000000000000000000000000000" as Hex,
+    signedSponsorMode: 0,
+    reimbursementLimitEth: "0",
   } satisfies RecentGeneratedCodeConfig,
 
   merchant_consume: {
@@ -439,25 +437,22 @@ export const programmablePaymentConfig = {
     sponsor_by_merchant: true,
   } satisfies MerchantConsumeConfig,
   recent_merchant_consumption: {
-    network: "anvil" as "" | NetworkTarget,
-    chainId: "31337",
+    network: "sepolia" as "" | NetworkTarget,
+    chainId: "11155111",
     status: "passed" as "" | "passed" | "failed",
-    consumed_at: "2026-06-13T19:45:51.350Z",
-    paymentCodeGateway: "0xe2eec3443af330514e9fb6b3fa6880f56c069d8c" as Address,
-    collection: "0x4066b3aedf992980618a0aead2bb4f87a00a9f49" as Address,
-    tokenId: "2",
+    consumed_at: "2026-06-13T20:44:16.795Z",
+    paymentCodeGateway: "0xa0b23ed315aa54eac446ed418f6078f6b6c65655" as Address,
+    collection: "0x4cf031C2ecf8ee6b08bF7ab16a49636A0FADBF9D" as Address,
+    tokenId: "41",
     holder: "0x1A98A4C71912e31a512DCBdEc061c36E75119278" as Address,
-    recipient: "0x1A98A4C71912e31a512DCBdEc061c36E75119278" as Address,
+    recipient: "0xb82C17d56dEd14A8ebbf58268140e51c46B88234" as Address,
     executor: "0x21093183C5568e3fB56d67425569Afa8191A5cB4" as Address,
     owner_before: "0x1A98A4C71912e31a512DCBdEc061c36E75119278" as Address,
-    owner_after: "0x1A98A4C71912e31a512DCBdEc061c36E75119278" as Address,
-    tx_hash:
-      "0xa0b93b88b30114553f5a12d4c9e8db39ac82922f64e674f2dc785d248a77e451" as
-        | ""
-        | Hex,
-    merchant_native_before_wei: "1000000000000000000000",
-    merchant_native_after_wei: "999999967250015219344",
-    merchant_tx_cost_wei: "32749984780656",
+    owner_after: "0xb82C17d56dEd14A8ebbf58268140e51c46B88234" as Address,
+    tx_hash: "0x2bab7646f2a0f6e4e388664f5f7bb8e9d6b4aec3b841472ed5e8c9dbf55b5b16" as "" | Hex,
+    merchant_native_before_wei: "355853800000000000",
+    merchant_native_after_wei: "355662937359853232",
+    merchant_tx_cost_wei: "190862640146768",
     gas_reimbursed_wei: "TBC: parse GasReimbursed event",
     failure_reason: "",
   } satisfies RecentMerchantConsumptionConfig,

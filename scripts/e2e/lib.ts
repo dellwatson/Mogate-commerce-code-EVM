@@ -712,6 +712,10 @@ export function parseExpirySeconds(expiry: ExpiryConfig): bigint {
 }
 
 export function resolveSponsorMode() {
+  if (flowConfig.paymentCode.merchant_sponsor) {
+    return SponsorMode.RecipientPays;
+  }
+
   if (
     flowConfig.mint_config.sponsor_gas_type === '' ||
     flowConfig.mint_config.sponsor_gas_type === '7702-only' ||

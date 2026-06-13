@@ -64,6 +64,11 @@ async function main() {
   console.log(`- rulesHash: ${flowConfig.paymentCode.rulesHash}`);
   console.log(`- sponsor_gas_type source: ${flowConfig.mint_config.sponsor_gas_type || 'none'}`);
   console.log(`- merchant_sponsor (var_B system): ${flowConfig.paymentCode.merchant_sponsor ? 'enabled' : 'disabled'}`);
+  if (flowConfig.paymentCode.merchant_sponsor && flowConfig.mint_config.sponsor_gas_type) {
+    console.log(
+      `- sponsor override: merchant_sponsor=true, so signed sponsorMode will be recipient/merchant-pays even though mint_config has ${flowConfig.mint_config.sponsor_gas_type}`,
+    );
+  }
   console.log(`- config current_owner: ${state.giftcard.currentOwner}`);
 
   const currentOwner = (await publicClient.readContract({
