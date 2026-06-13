@@ -10,14 +10,18 @@ import {
   createWalletClient,
   defineChain,
   http,
+  recoverTypedDataAddress,
 } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import {
+  PAYMENT_INTENT_TYPES,
+  PaymentCodeGenerationMode,
   VisibilityPaymentCode,
   ZERO_ADDRESS,
   buildMerchantPaymentCodeExecution,
   decodeAndValidateMerchantPaymentCode,
   isLockedRecipient,
+  paymentCodeDomain,
 } from '@mogate/programmable-payment-sdk/evm';
 import { flowConfig } from '../../../scripts/e2e/config';
 
@@ -73,8 +77,13 @@ Bun.serve({
 });
 
 console.log(`merchant backend listening on http://127.0.0.1:${process.env.MERCHANT_BACKEND_PORT ?? 8787}`);
+console.log(`merchant backend network: ${target} (${network}, chainId ${chainId})`);
+console.log(`merchant recipient config: ${flowConfig.merchant_consume.recipient}`);
 if (!merchantExecutor) {
   console.warn('PVT_KEY_MERCHANT_EXECUTOR missing: /api/validate works, /api/consume will return an error.');
+} else {
+  console.log(`merchant executor address: ${merchantExecutor.account.address}`);
+  console.log(`merchant executor private key: ${maskPrivateKey(merchantExecutorPrivateKey)}`);
 }
 
 async function validate(input: unknown) {
@@ -94,6 +103,7 @@ async function validate(input: unknown) {
     const funded = await readFundedState(envelope.intent.collection, envelope.intent.tokenId);
     const requestedRecipient = getRequestedRecipient(input);
     const recipientMatchesRequest = recipientMatches(envelope, requestedRecipient);
+    const holderSignatureCheck = await verifyHolderSignature(envelope);
 
     return {
       ok: true,
@@ -110,6 +120,7 @@ async function validate(input: unknown) {
           : 'executor receives',
         requestedRecipient,
         recipientMatchesRequest,
+        holderSignatureCheck,
         consumed: gatewayState.consumed,
         generated: gatewayState.generated,
         funded,
@@ -131,6 +142,23 @@ async function consume(input: unknown) {
 
     const envelope = getEnvelope(input);
     const requestedRecipient = getRequestedRecipient(input);
+    console.log('[consume] decoded payment code', {
+      network: envelope.network,
+      collection: envelope.intent.collection,
+      tokenId: envelope.intent.tokenId.toString(),
+      holder: envelope.intent.holder,
+      codeRecipient: envelope.intent.recipient,
+      requestedRecipient,
+      executor: merchantExecutor.account.address,
+      hasAuthorization7702: Boolean(envelope.authorization7702),
+    });
+
+    const holderSignatureCheck = await verifyHolderSignature(envelope);
+    console.log('[consume] holder signature preflight', holderSignatureCheck);
+    if (!holderSignatureCheck.ok) {
+      throw new Error(holderSignatureCheck.message);
+    }
+
     if (!recipientMatches(envelope, requestedRecipient)) {
       throw new Error(
         `Locked recipient mismatch. Code recipient ${envelope.intent.recipient}, merchant recipient ${requestedRecipient}.`,
@@ -143,6 +171,12 @@ async function consume(input: unknown) {
 
     const holderCode = await publicClient.getCode({ address: envelope.intent.holder });
     const holderAlreadyDelegated = Boolean(holderCode && holderCode !== '0x');
+    console.log('[consume] holder 7702 state', {
+      holder: envelope.intent.holder,
+      holderAlreadyDelegated,
+      holderCodePrefix: holderCode ? `${holderCode.slice(0, 18)}...` : '0x',
+    });
+
     if (!envelope.authorization7702 && !holderAlreadyDelegated) {
       throw new Error(
         [
@@ -153,12 +187,13 @@ async function consume(input: unknown) {
     }
 
     const accountArtifact = loadArtifact('Mogate7702Account');
+    const gatewayArtifact = loadArtifact('MogatePaymentCodeGateway7702');
     const { functionName, paymentCodePackage } =
       buildMerchantPaymentCodeExecution(envelope);
 
     const hash = await merchantExecutor.writeContract({
       address: envelope.intent.holder,
-      abi: accountArtifact.abi,
+      abi: [...accountArtifact.abi, ...gatewayArtifact.abi],
       functionName,
       args: [paymentCodePackage],
       ...(envelope.authorization7702
@@ -173,9 +208,11 @@ async function consume(input: unknown) {
       message: 'Consumed',
     };
   } catch (error) {
+    const message = explainConsumeError(error);
+    console.error('[consume] failed', message);
     return {
       ok: false,
-      message: error instanceof Error ? error.message : 'Consume failed',
+      message,
     };
   }
 }
@@ -326,6 +363,54 @@ function recipientMatches(
   return envelope.intent.recipient.toLowerCase() === requestedRecipient.toLowerCase();
 }
 
+async function verifyHolderSignature(envelope: ReturnType<typeof getEnvelope>) {
+  if (envelope.generationMode !== PaymentCodeGenerationMode.SignatureOnly) {
+    return {
+      ok: true,
+      mode: envelope.generationMode,
+      message: 'Onchain-generated code does not need holder signature preflight.',
+    };
+  }
+
+  if (!envelope.holderSignature) {
+    return {
+      ok: false,
+      mode: envelope.generationMode,
+      message: 'Signature-only payment code is missing holderSignature.',
+    };
+  }
+
+  try {
+    const recovered = await recoverTypedDataAddress({
+      domain: paymentCodeDomain(envelope.intent.chainId, envelope.paymentCodeGateway),
+      types: PAYMENT_INTENT_TYPES,
+      primaryType: 'PaymentIntent',
+      message: envelope.intent,
+      signature: envelope.holderSignature,
+    });
+    const ok = recovered.toLowerCase() === envelope.intent.holder.toLowerCase();
+    return {
+      ok,
+      mode: envelope.generationMode,
+      holder: envelope.intent.holder,
+      recovered,
+      message: ok
+        ? 'Holder signature matches payment intent.'
+        : `Bad holder signature. Recovered ${recovered}, expected ${envelope.intent.holder}. Regenerate the payment code from the current holder wallet.`,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      mode: envelope.generationMode,
+      holder: envelope.intent.holder,
+      recovered: ZERO_ADDRESS,
+      message: error instanceof Error
+        ? `Unable to verify holder signature before consume: ${error.message}`
+        : 'Unable to verify holder signature before consume.',
+    };
+  }
+}
+
 function loadArtifact(name: string) {
   const artifactPath =
     findArtifact(join(rootDir, 'artifacts', 'contracts'), name) ??
@@ -382,6 +467,59 @@ function normalizePrivateKey(value: string | undefined): Hex | undefined {
   console.warn('PVT_KEY_MERCHANT_EXECUTOR is malformed. Expected a 32-byte private key, with or without 0x prefix.');
   return undefined;
 }
+
+function maskPrivateKey(value: Hex | undefined) {
+  if (!value) return 'missing';
+  return `${value.slice(0, 6)}...${value.slice(-4)}`;
+}
+
+function explainConsumeError(error: unknown) {
+  const selector = findErrorSelector(error);
+  const decoded = selector ? errorSelectorNames[selector] : undefined;
+  const baseMessage = error instanceof Error ? error.message : 'Consume failed';
+  return decoded ? `${decoded}: ${baseMessage}` : baseMessage;
+}
+
+function findErrorSelector(value: unknown): Hex | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const candidate = value as {
+    data?: unknown;
+    details?: unknown;
+    message?: unknown;
+    cause?: unknown;
+  };
+  for (const source of [candidate.data, candidate.details, candidate.message]) {
+    const selector = selectorFromUnknown(source);
+    if (selector) return selector;
+  }
+  return findErrorSelector(candidate.cause);
+}
+
+function selectorFromUnknown(value: unknown): Hex | undefined {
+  if (typeof value !== 'string') return undefined;
+  const match = value.match(/0x[0-9a-fA-F]{8}/);
+  return match?.[0]?.toLowerCase() as Hex | undefined;
+}
+
+const errorSelectorNames: Record<string, string> = {
+  '0x27e24087': 'BadHolderSignature()',
+  '0xa92d091b': 'BadHolderAccount()',
+  '0xc00c4460': 'NotCurrentHolder()',
+  '0x129813b5': 'LockedRecipientMismatch()',
+  '0x10dfc033': 'WrongChain()',
+  '0x203d82d8': 'Expired()',
+  '0x1f6d5aef': 'NonceUsed()',
+  '0x3ba985c2': 'CodeAlreadyConsumed()',
+  '0x2839faab': 'BadPaymentCodeSecret()',
+  '0x581b7d1e': 'BadSponsorMode()',
+  '0x1143dade': 'GasSponsorUnavailable()',
+  '0x2fa5206b': 'NotDelegatedHolder()',
+  '0xb19a87ae': 'BadGateway()',
+  '0x4be6321b': 'InvalidSignatureLength()',
+  '0xbf4bf5b8': 'InvalidSignatureS()',
+  '0xff551e89': 'InvalidSignatureV()',
+  '0x8baa579f': 'InvalidSignature()',
+};
 
 const erc721ReadAbi = [
   {

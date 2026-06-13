@@ -4,15 +4,18 @@ import {
   type Address,
   type Hex,
   createPublicClient,
+  createWalletClient,
   custom,
   encodeFunctionData,
   getAddress,
   http,
   isAddress,
+  recoverTypedDataAddress,
 } from 'viem';
 import { useAccount } from 'wagmi';
 import {
   PAYMENT_INTENT_TYPES,
+  type PaymentIntent,
   PaymentCodeGenerationMode,
   SponsorMode,
   VisibilityPaymentCode,
@@ -370,6 +373,18 @@ function App() {
 
       const domain = paymentCodeDomain(networkConfig.chainId, paymentCodeGateway);
       const holderSignature = await signPaymentIntent(selected.owner, domain, intent);
+      const recoveredHolder = await recoverTypedDataAddress({
+        domain,
+        types: PAYMENT_INTENT_TYPES,
+        primaryType: 'PaymentIntent',
+        message: intent,
+        signature: holderSignature,
+      });
+      if (recoveredHolder.toLowerCase() !== selected.owner.toLowerCase()) {
+        throw new Error(
+          `Wallet produced a signature for ${shortAddress(recoveredHolder)}, but this NFT is held by ${shortAddress(selected.owner)}.`,
+        );
+      }
       const envelope = createSignatureOnlyEnvelope({
         network: networkConfig.codePrefix,
         paymentCodeGateway,
@@ -716,24 +731,27 @@ function tokenIdsToScan(manualTokenId: string, scanTokenIdFrom: number, scanToke
 async function signPaymentIntent(
   holder: Address,
   domain: ReturnType<typeof paymentCodeDomain>,
-  intent: unknown,
+  intent: PaymentIntent,
 ): Promise<Hex> {
   const ethereum = getEthereum();
-  const typedData = stringifyBigInts({
+  const walletClient = createWalletClient({
+    account: holder,
+    chain: {
+      id: Number(evmNetworks[mogate_ui_config.network].chainId),
+      name: mogate_ui_config.network,
+      nativeCurrency: { decimals: 18, name: 'Ether', symbol: 'ETH' },
+      rpcUrls: { default: { http: [evmNetworks[mogate_ui_config.network].defaultRpcUrl] } },
+    },
+    transport: custom(ethereum),
+  });
+
+  return walletClient.signTypedData({
+    account: holder,
     domain,
     types: PAYMENT_INTENT_TYPES,
     primaryType: 'PaymentIntent',
     message: intent,
   });
-  const signature = await ethereum.request({
-    method: 'eth_signTypedData_v4',
-    params: [
-      holder,
-      JSON.stringify(typedData),
-    ],
-  });
-
-  return signature as Hex;
 }
 
 async function loadMetadata(uri: string): Promise<{ name?: string; image?: string } | undefined> {
@@ -778,17 +796,6 @@ function shortAddress(address: string) {
 function formatWeiLabel(value: string | undefined) {
   if (!value || value === '0') return '0 wei';
   return `${value} wei`;
-}
-
-function stringifyBigInts(value: unknown): unknown {
-  if (typeof value === 'bigint') return value.toString();
-  if (Array.isArray(value)) return value.map(stringifyBigInts);
-  if (value && typeof value === 'object') {
-    return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [key, stringifyBigInts(item)]),
-    );
-  }
-  return value;
 }
 
 function resolveMogateNetwork(value: string | undefined): MogateNetwork {
