@@ -59,7 +59,7 @@ const mogate_ui_config = {
   paymentCodeGateway: env.env?.VITE_MOGATE_PAYMENT_CODE_GATEWAY,
   mogate7702Account: env.env?.VITE_MOGATE_7702_ACCOUNT,
   scanTokenIdFrom: Number(env.env?.VITE_MOGATE_SCAN_FROM ?? 1),
-  scanTokenIdTo: Number(env.env?.VITE_MOGATE_SCAN_TO ?? 24),
+  scanTokenIdTo: Number(env.env?.VITE_MOGATE_SCAN_TO ?? 60),
 };
 
 const sepoliaMogate7702Account =
@@ -120,6 +120,13 @@ const optionalNftReadAbi = [
   {
     inputs: [{ name: 'tokenId', type: 'uint256' }],
     name: 'unwrappedOfToken',
+    outputs: [{ name: 'unwrapped', type: 'bool' }],
+    stateMutability: 'view',
+    type: 'function',
+  },
+  {
+    inputs: [{ name: 'tokenId', type: 'uint256' }],
+    name: 'isUnwrapped',
     outputs: [{ name: 'unwrapped', type: 'bool' }],
     stateMutability: 'view',
     type: 'function',
@@ -227,6 +234,7 @@ function App() {
           const metadata = await loadMetadata(tokenUri);
           const gasReserveWei = await readGasReserve(collectionAddress, tokenId);
           const unwrapped = await readUnwrapped(collectionAddress, tokenId);
+          if (unwrapped) return;
 
           nextItems.push({
             tokenId,
@@ -246,7 +254,7 @@ function App() {
       setItems(sorted);
       setSelectedTokenId(sorted[0]?.tokenId.toString() ?? '');
       setLoadState('success');
-      setLoadMessage(sorted.length ? `Loaded ${sorted.length} NFT${sorted.length === 1 ? '' : 's'}` : 'No NFT found in this scan range');
+      setLoadMessage(sorted.length ? `Loaded ${sorted.length} transferable NFT${sorted.length === 1 ? '' : 's'}` : 'No transferable NFT found in this scan range');
     } catch (error) {
       setLoadState('error');
       setLoadMessage(error instanceof Error ? error.message : 'Unable to load NFTs');
@@ -651,11 +659,20 @@ function App() {
       return await readClient.readContract({
         address: collection,
         abi: optionalNftReadAbi,
-        functionName: 'unwrappedOfToken',
+        functionName: 'isUnwrapped',
         args: [tokenId],
       }) as boolean;
     } catch {
-      return undefined;
+      try {
+        return await readClient.readContract({
+          address: collection,
+          abi: optionalNftReadAbi,
+          functionName: 'unwrappedOfToken',
+          args: [tokenId],
+        }) as boolean;
+      } catch {
+        return undefined;
+      }
     }
   }
 }
