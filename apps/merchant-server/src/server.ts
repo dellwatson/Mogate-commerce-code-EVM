@@ -308,6 +308,7 @@ type GiftcardMetadataSummary = {
   creditAmount: number | undefined;
   provider: string;
   image: string;
+  metadataLoaded: boolean;
 };
 
 type CheckoutGiftcardRules = {
@@ -326,6 +327,7 @@ function extractGiftcardMetadata(metadata: Record<string, unknown> | undefined):
   const properties = isRecord(metadata?.properties) ? metadata.properties : {};
 
   return {
+    metadataLoaded: Boolean(metadata),
     productType: firstString([
       attributeValue(attributes, 'Product Type'),
       properties.product_type,
@@ -366,6 +368,9 @@ function validateGiftcardForCheckout(
   const brandNameMatches =
     giftcard.brandName.toLowerCase() === rules.acceptedBrandName.toLowerCase();
 
+  if (!giftcard.metadataLoaded) {
+    failures.push('metadata could not be loaded from tokenURI');
+  }
   if (giftcard.productType.toLowerCase() !== 'giftcard') {
     failures.push(`product type is ${giftcard.productType || 'missing'}, expected Giftcard`);
   }

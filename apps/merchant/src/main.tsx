@@ -456,30 +456,7 @@ function ValidationPanel({
 
   if (!validation.ok) {
     return (
-      <section className="panel error">
-        <div className="panel-head">
-          <div>
-            <h2>Giftcard rejected</h2>
-            <p>{validation.message ?? "Try again with a Starbucks giftcard."}</p>
-          </div>
-          <span className="status-pill bad">not payable</span>
-        </div>
-        {validation.data ? (
-          <dl className="detail-list">
-            <Row label="Detected brand" value={validation.data.giftcard?.brandName || "missing"} />
-            <Row label="Detected brand ID" value={validation.data.giftcard?.brandId || "missing"} />
-            <Row
-              label="Detected value"
-              value={formatGiftcardValue(validation.data.giftcard)}
-            />
-            <Row
-              label="Required"
-              value={`${validation.data.merchantValidation?.acceptedBrandName ?? "Starbucks"} ${formatMoney(validation.data.merchantValidation?.requiredAmount ?? 40)}`}
-            />
-            <Row label="Metadata URI" value={validation.data.metadataUri ?? "none"} />
-          </dl>
-        ) : null}
-      </section>
+      <RejectedValidationPanel validation={validation} />
     );
   }
 
@@ -490,6 +467,20 @@ function ValidationPanel({
         <strong>No validation data</strong>
         <span>The backend responded without token details.</span>
       </section>
+    );
+  }
+
+  if (!data.merchantValidation?.ok || !data.giftcard?.brandId || !data.giftcard?.brandName) {
+    return (
+      <RejectedValidationPanel
+        validation={{
+          ...validation,
+          ok: false,
+          message:
+            validation.message ??
+            "Backend did not return parsed giftcard metadata. Restart merchant-server and validate again.",
+        }}
+      />
     );
   }
 
@@ -530,6 +521,39 @@ function ValidationPanel({
         />
         <Row label="Gas reserve" value={data.funded?.gasReserveWei ?? "TBC"} />
       </dl>
+    </section>
+  );
+}
+
+function RejectedValidationPanel({
+  validation,
+}: {
+  validation: ApiResult<ValidationData>;
+}) {
+  return (
+    <section className="panel error">
+      <div className="panel-head">
+        <div>
+          <h2>Giftcard rejected</h2>
+          <p>{validation.message ?? "Try again with a Starbucks giftcard."}</p>
+        </div>
+        <span className="status-pill bad">not payable</span>
+      </div>
+      {validation.data ? (
+        <dl className="detail-list">
+          <Row label="Detected brand" value={validation.data.giftcard?.brandName || "missing"} />
+          <Row label="Detected brand ID" value={validation.data.giftcard?.brandId || "missing"} />
+          <Row
+            label="Detected value"
+            value={formatGiftcardValue(validation.data.giftcard)}
+          />
+          <Row
+            label="Required"
+            value={`${validation.data.merchantValidation?.acceptedBrandName ?? "Starbucks"} ${formatMoney(validation.data.merchantValidation?.requiredAmount ?? 40)}`}
+          />
+          <Row label="Metadata URI" value={validation.data.metadataUri ?? "none"} />
+        </dl>
+      ) : null}
     </section>
   );
 }
