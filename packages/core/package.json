@@ -1,0 +1,17 @@
+{
+  "name": "@mogate/programmable-payment-core",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "exports": {
+    ".": "./index.ts",
+    "./evm": "./evm/index.ts",
+    "./evm/address-book": "./evm/address-book.ts",
+    "./evm/payment-code": "./evm/payment-code.ts",
+    "./solana": "./solana/index.ts",
+    "./sui": "./sui/index.ts"
+  },
+  "dependencies": {
+    "viem": "^2.31.0"
+  }
+}

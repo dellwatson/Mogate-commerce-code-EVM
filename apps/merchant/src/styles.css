@@ -1,0 +1,157 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  background: #eef2f6;
+  color: #111827;
+  font-family:
+    Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  margin: 0;
+}
+
+.app {
+  display: grid;
+  min-height: 100vh;
+  place-items: start center;
+  padding: 28px;
+}
+
+.checkout {
+  background: #fff;
+  border: 1px solid #dce3eb;
+  border-radius: 8px;
+  display: grid;
+  gap: 18px;
+  max-width: 920px;
+  padding: 20px;
+  width: 100%;
+}
+
+.topbar,
+.summary,
+.actions,
+.details {
+  align-items: center;
+  display: flex;
+  gap: 14px;
+  justify-content: space-between;
+}
+
+h1 {
+  font-size: 24px;
+  margin: 0;
+}
+
+p,
+span,
+dt {
+  color: #647386;
+}
+
+p {
+  margin: 6px 0 0;
+}
+
+.badge {
+  background: #111827;
+  border-radius: 8px;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 8px 10px;
+}
+
+.summary {
+  border: 1px solid #e0e7ef;
+  border-radius: 8px;
+  padding: 14px;
+}
+
+.summary div {
+  display: grid;
+  gap: 4px;
+}
+
+.field {
+  display: grid;
+  gap: 8px;
+}
+
+.field span {
+  font-size: 12px;
+  font-weight: 800;
+}
+
+textarea {
+  border: 1px solid #cfd6df;
+  border-radius: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  min-height: 120px;
+  padding: 12px;
+  resize: vertical;
+  width: 100%;
+}
+
+.details {
+  align-items: flex-start;
+  border: 1px solid #e0e7ef;
+  border-radius: 8px;
+  padding: 14px;
+}
+
+.details img {
+  border: 1px solid #dce3eb;
+  border-radius: 8px;
+}
+
+dl {
+  display: grid;
+  flex: 1;
+  gap: 8px;
+  margin: 0;
+}
+
+.row {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: 120px minmax(0, 1fr);
+}
+
+dt {
+  font-size: 12px;
+  font-weight: 800;
+}
+
+dd {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+button {
+  background: #111827;
+  border: 0;
+  border-radius: 8px;
+  color: #fff;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 800;
+  min-height: 40px;
+  padding: 0 16px;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.actions {
+  justify-content: flex-start;
+}
+
+.actions span {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}

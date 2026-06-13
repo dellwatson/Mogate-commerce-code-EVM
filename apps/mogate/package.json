@@ -1,0 +1,21 @@
+{
+  "name": "@mogate/programmable-payment-mogate-app",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "@mogate/programmable-payment-core": "file:../../packages/core",
+    "@mogate/programmable-payment-sdk": "file:../../packages/sdk",
+    "@mogate/programmable-payment-ui": "file:../../packages/ui",
+    "@privy-io/react-auth": "^2.5.0",
+    "@tanstack/react-query": "^5.81.5",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "viem": "^2.31.0",
+    "wagmi": "^2.15.6"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.0.2",
+    "vite": "^8.0.16"
+  }
+}

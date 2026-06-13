@@ -1,0 +1,14 @@
+{
+  "name": "@mogate/programmable-payment-merchant-server",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "@mogate/programmable-payment-sdk": "file:../../packages/sdk",
+    "dotenv": "^16.4.7",
+    "viem": "^2.31.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.2.19"
+  }
+}
