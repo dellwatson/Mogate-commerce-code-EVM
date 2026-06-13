@@ -1,5 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { type Address, parseUnits } from 'viem';
+import { ZERO_ADDRESS } from '../../packages/sdk/payment-code';
 import {
   flowConfig,
   type ContractAddressBook,
@@ -7,6 +8,7 @@ import {
   isReservedGasSponsorType,
 } from './config';
 import {
+  assertNetworkReady,
   artifactForMintType,
   canUseDirectNftReserve,
   collectionKeyForMintType,
@@ -22,6 +24,7 @@ import {
   loadArtifact,
   parseEthConfig,
   readState,
+  updateConfigRecentMinted,
   updateConfigContractAddress,
   waitFor,
   writeState,
@@ -31,9 +34,12 @@ const mintConfig = flowConfig.mint_config;
 
 async function main() {
   const target = getNetworkTarget();
+  await assertNetworkReady('01-mint-giftcard');
+
   const publicClient = getPublicClient();
   const deployer = getWalletClient('deployer');
-  const alice = getAccount('alice');
+  const minter = getWalletClient('alice');
+  const mintRecipient = resolveMintRecipient();
   const state = readState();
   const addressBook = getContractAddresses(target);
   const sponsorGasAmount = parseEthConfig(
@@ -55,6 +61,17 @@ async function main() {
     mintConfig.reservation_type === 'vault' &&
     sponsorGasAmount > 0n;
   const needsCentralVault = metadata.giftcard_type === 'funded';
+
+  console.log('01 mint giftcard');
+  console.log(`- network: ${target} (chainId ${getChainId(target).toString()})`);
+  console.log(`- giftcard type: ${metadata.giftcard_type}`);
+  console.log(`- minty_type: ${mintConfig.minty_type} -> ${collectionKey} / ${artifactName}`);
+  console.log(`- mint_to: ${mintConfig.mint_to} (${mintRecipient.address})`);
+  console.log(`- sponsor_gas_type: ${mintConfig.sponsor_gas_type || 'none'}`);
+  console.log(`- reservation_type: ${mintConfig.reservation_type || 'none'}`);
+  console.log(`- sponsor_gas_eth: ${mintConfig.sponsor_gas_eth}`);
+  console.log(`- Alice/minter: ${minter.account.address}`);
+  console.log(`- deployer: ${deployer.account.address}`);
 
   let centralVault =
     configAddress(addressBook.centralVault) ??
@@ -90,6 +107,9 @@ async function main() {
     updateConfigContractAddress(collectionKey, collection, target);
     console.log(`deployed ${artifactName}: ${collection}`);
   }
+  console.log(`- collection address: ${collection}`);
+  console.log(`- gas sponsor vault: ${gasSponsorVault ?? ZERO_ADDRESS}`);
+  console.log(`- central vault: ${centralVault ?? ZERO_ADDRESS}`);
 
   const nftArtifact = loadArtifact(artifactName);
   const tokenId = (await publicClient.readContract({
@@ -104,25 +124,27 @@ async function main() {
     canUseDirectNftReserve(mintConfig.minty_type) &&
     sponsorGasAmount > 0n
   ) {
-    const mintHash = await deployer.writeContract({
+    const mintHash = await minter.writeContract({
       address: collection,
       abi: nftArtifact.abi,
       functionName: 'mintWithGasReserve',
-      args: [alice.address, metadataUri],
+      args: [mintRecipient.address, metadataUri],
       value: sponsorGasAmount,
     });
     await waitFor(mintHash);
   } else {
-    const mintHash = await deployer.writeContract({
+    const mintHash = await minter.writeContract({
       address: collection,
       abi: nftArtifact.abi,
       functionName: 'mint',
-      args: [alice.address, metadataUri],
+      args: [mintRecipient.address, metadataUri],
     });
     await waitFor(mintHash);
   }
 
-  console.log(`minted token ${tokenId.toString()} to Alice: ${alice.address}`);
+  console.log(
+    `Alice minted token ${tokenId.toString()} to ${mintRecipient.role}: ${mintRecipient.address}`,
+  );
 
   if (gasSponsorVault && needsGasVault) {
     const vaultArtifact = loadArtifact('MogateGasSponsorVault');
@@ -133,7 +155,7 @@ async function main() {
       args: [collection, true],
     }));
 
-    const hash = await deployer.writeContract({
+    const hash = await minter.writeContract({
       address: gasSponsorVault,
       abi: vaultArtifact.abi,
       functionName: 'reserveGas',
@@ -154,7 +176,7 @@ async function main() {
     ...(gasSponsorVault ? { gasSponsorVault } : {}),
   };
 
-  writeState({
+  const nextState = {
     ...state,
     network: target,
     chainId: getChainId(target).toString(),
@@ -166,9 +188,44 @@ async function main() {
       tokenId: tokenId.toString(),
       collection: collection as Address,
       metadataUri,
-      currentOwner: alice.address,
+      currentOwner: mintRecipient.address,
     },
+  };
+
+  writeState(nextState);
+  updateConfigRecentMinted({
+    network: target,
+    chainId: getChainId(target).toString(),
+    minty_type: mintConfig.minty_type,
+    giftcard_type: valueMode,
+    funding_variant: fundingVariant,
+    collection: collection as Address,
+    tokenId: tokenId.toString(),
+    minted_to_role: mintConfig.mint_to,
+    minted_to: mintRecipient.address,
+    current_owner: mintRecipient.address,
+    metadata_uri: metadataUri,
+    sponsor_gas_type: mintConfig.sponsor_gas_type,
+    reservation_type: mintConfig.reservation_type,
+    sponsor_gas_eth: mintConfig.sponsor_gas_eth,
+    gas_sponsor_vault: gasSponsorVault ?? ZERO_ADDRESS,
+    central_vault: centralVault ?? ZERO_ADDRESS,
   });
+
+  console.log('mint result');
+  console.log(`- tokenId: ${tokenId.toString()}`);
+  console.log(`- owner: ${mintRecipient.address}`);
+  console.log('- updated config.recent_minted');
+}
+
+function resolveMintRecipient() {
+  if (mintConfig.mint_to === 'bob') {
+    const bob = getAccount('bob');
+    return { role: 'bob', address: bob.address };
+  }
+
+  const alice = getAccount('alice');
+  return { role: 'alice', address: alice.address };
 }
 
 function validateMintConfig() {
@@ -244,7 +301,7 @@ async function fundGiftcardFromMetadata(
   if (metadata.currency === 'ETH') {
     const amount = parseEthConfig('metadata_obj.value', metadata.value);
     const vaultArtifact = loadArtifact('MogateCentralVault');
-    const hash = await getWalletClient('deployer').writeContract({
+    const hash = await getWalletClient('alice').writeContract({
       address: centralVault,
       abi: vaultArtifact.abi,
       functionName: 'fundGiftcard',
@@ -261,16 +318,26 @@ async function fundGiftcardFromMetadata(
     const amount = parseUnits(metadata.value, metadata.decimals);
     const erc20Artifact = loadArtifact('MockERC20');
     const vaultArtifact = loadArtifact('MogateCentralVault');
-    const deployer = getWalletClient('deployer');
+    const minter = getWalletClient('alice');
+    const mockToken = configAddress(getContractAddresses(getNetworkTarget()).mockUSDC);
 
-    await waitFor(await deployer.writeContract({
+    if (getNetworkTarget() === 'anvil' || token.toLowerCase() === mockToken?.toLowerCase()) {
+      await waitFor(await minter.writeContract({
+        address: token,
+        abi: erc20Artifact.abi,
+        functionName: 'mint',
+        args: [minter.account.address, amount],
+      }));
+    }
+
+    await waitFor(await minter.writeContract({
       address: token,
       abi: erc20Artifact.abi,
       functionName: 'approve',
       args: [centralVault, amount],
     }));
 
-    await waitFor(await deployer.writeContract({
+    await waitFor(await minter.writeContract({
       address: centralVault,
       abi: vaultArtifact.abi,
       functionName: 'fundGiftcardErc20',
@@ -309,11 +376,21 @@ async function ignoreStaleLocalAddress(
   const code = await publicClient.getCode({ address });
   if (code && code !== '0x') return address;
 
-  console.log(`configured anvil ${label} has no code; redeploying`);
-  return undefined;
+  throw new Error(
+    [
+      `01-mint-giftcard: configured Anvil ${label} has no code at ${address}.`,
+      '',
+      'Anvil is running, but this is a fresh local chain or the prepared contracts are missing.',
+      'Run this first:',
+      '  npm run anvil:prepare-basic',
+      '',
+      'Then run mint again:',
+      '  npm run mint:giftcard -- --network=anvil',
+    ].join('\n'),
+  );
 }
 
 main().catch((error) => {
-  console.error(error);
+  console.error(error instanceof Error ? error.message : error);
   process.exitCode = 1;
 });

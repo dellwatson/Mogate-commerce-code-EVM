@@ -12,6 +12,7 @@ import {
 import { privateKeyToAccount } from 'viem/accounts';
 import {
   VisibilityPaymentCode,
+  ZERO_ADDRESS,
   buildMerchantPaymentCodeExecution,
   decodeAndValidateMerchantPaymentCode,
   isLockedRecipient,
@@ -27,10 +28,6 @@ const chainId = Number(flowConfig.network.chainIds[target]);
 const network = flowConfig.network.codePrefix[target];
 const merchantExecutorPrivateKey = normalizePrivateKey(process.env.PVT_KEY_MERCHANT_EXECUTOR);
 
-if (!merchantExecutorPrivateKey) {
-  throw new Error('PVT_KEY_MERCHANT_EXECUTOR is required for merchant backend');
-}
-
 const chain = defineChain({
   id: chainId,
   name: network,
@@ -39,11 +36,13 @@ const chain = defineChain({
 });
 
 const publicClient = createPublicClient({ chain, transport: http(rpcUrl) });
-const merchantExecutor = createWalletClient({
-  account: privateKeyToAccount(merchantExecutorPrivateKey),
-  chain,
-  transport: http(rpcUrl),
-});
+const merchantExecutor = merchantExecutorPrivateKey
+  ? createWalletClient({
+      account: privateKeyToAccount(merchantExecutorPrivateKey),
+      chain,
+      transport: http(rpcUrl),
+    })
+  : undefined;
 
 Bun.serve({
   hostname: '127.0.0.1',
@@ -58,39 +57,39 @@ Bun.serve({
     if (request.method === 'POST' && url.pathname === '/api/consume') {
       return cors(json(await consume(await request.json())));
     }
+    if (request.method === 'GET' && url.pathname === '/health') {
+      return cors(json({
+        ok: true,
+        network,
+        chainId,
+        consumeReady: Boolean(merchantExecutor),
+      }));
+    }
 
     return cors(json({ ok: false, message: 'Not found' }, 404));
   },
 });
 
 console.log(`merchant backend listening on http://127.0.0.1:${process.env.MERCHANT_BACKEND_PORT ?? 8787}`);
+if (!merchantExecutor) {
+  console.warn('PVT_KEY_MERCHANT_EXECUTOR missing: /api/validate works, /api/consume will return an error.');
+}
 
 async function validate(input: unknown) {
   try {
     const envelope = getEnvelope(input);
-    const nftArtifact = loadArtifact('IERC721Giftcard');
-    const gatewayArtifact = loadArtifact('MogatePaymentCodeGateway7702');
 
     const owner = await publicClient.readContract({
       address: envelope.intent.collection,
-      abi: nftArtifact.abi,
+      abi: erc721ReadAbi,
       functionName: 'ownerOf',
       args: [envelope.intent.tokenId],
     });
 
-    const codeHash = await publicClient.readContract({
-      address: envelope.paymentCodeGateway,
-      abi: gatewayArtifact.abi,
-      functionName: 'hashPaymentIntent',
-      args: [envelope.intent],
-    });
-
-    const consumed = await publicClient.readContract({
-      address: envelope.paymentCodeGateway,
-      abi: gatewayArtifact.abi,
-      functionName: 'codeConsumed',
-      args: [codeHash],
-    });
+    const tokenUri = await readTokenUri(envelope.intent.collection, envelope.intent.tokenId);
+    const metadata = await readTokenMetadata(tokenUri);
+    const gatewayState = await readGatewayState(envelope);
+    const funded = await readFundedState(envelope.intent.collection, envelope.intent.tokenId);
 
     return {
       ok: true,
@@ -99,11 +98,15 @@ async function validate(input: unknown) {
         collection: envelope.intent.collection,
         owner,
         holderMatchesOwner: String(owner).toLowerCase() === envelope.intent.holder.toLowerCase(),
+        metadataUri: tokenUri,
+        metadata,
         recipientMode: isLockedRecipient(envelope.intent) ? 'locked' : 'free',
         recipient: isLockedRecipient(envelope.intent)
           ? envelope.intent.recipient
           : 'executor receives',
-        consumed,
+        consumed: gatewayState.consumed,
+        generated: gatewayState.generated,
+        funded,
       },
     };
   } catch (error) {
@@ -116,6 +119,10 @@ async function validate(input: unknown) {
 
 async function consume(input: unknown) {
   try {
+    if (!merchantExecutor) {
+      throw new Error('PVT_KEY_MERCHANT_EXECUTOR is required to consume payment codes.');
+    }
+
     const envelope = getEnvelope(input);
     if (envelope.intent.visibilityPaymentCode === VisibilityPaymentCode.PrivateFHE) {
       throw new Error('Private/FHE consume belongs to the separate FHE gateway variant.');
@@ -144,6 +151,127 @@ async function consume(input: unknown) {
       message: error instanceof Error ? error.message : 'Consume failed',
     };
   }
+}
+
+async function readTokenUri(collection: Address, tokenId: bigint) {
+  try {
+    return await publicClient.readContract({
+      address: collection,
+      abi: erc721ReadAbi,
+      functionName: 'tokenURI',
+      args: [tokenId],
+    }) as string;
+  } catch {
+    return '';
+  }
+}
+
+async function readTokenMetadata(uri: string) {
+  if (!uri) return undefined;
+
+  try {
+    if (uri.startsWith('data:application/json;base64,')) {
+      return JSON.parse(atob(uri.replace('data:application/json;base64,', ''))) as Record<string, unknown>;
+    }
+    if (uri.startsWith('data:application/json,')) {
+      return JSON.parse(decodeURIComponent(uri.replace('data:application/json,', ''))) as Record<string, unknown>;
+    }
+    if (uri.startsWith('http://') || uri.startsWith('https://')) {
+      const response = await fetch(uri);
+      if (!response.ok) return undefined;
+      return await response.json() as Record<string, unknown>;
+    }
+  } catch {
+    return undefined;
+  }
+
+  return undefined;
+}
+
+async function readGatewayState(envelope: ReturnType<typeof getEnvelope>) {
+  if (envelope.paymentCodeGateway === ZERO_ADDRESS) {
+    return {
+      codeHash: 'TBC/no gateway configured',
+      consumed: 'TBC/no gateway configured',
+      generated: 'TBC/no gateway configured',
+    };
+  }
+
+  try {
+    const gatewayArtifact = loadArtifact('MogatePaymentCodeGateway7702');
+    const codeHash = await publicClient.readContract({
+      address: envelope.paymentCodeGateway,
+      abi: gatewayArtifact.abi,
+      functionName: 'hashPaymentIntent',
+      args: [envelope.intent],
+    });
+    const consumed = await publicClient.readContract({
+      address: envelope.paymentCodeGateway,
+      abi: gatewayArtifact.abi,
+      functionName: 'codeConsumed',
+      args: [codeHash],
+    });
+    const generated = await publicClient.readContract({
+      address: envelope.paymentCodeGateway,
+      abi: gatewayArtifact.abi,
+      functionName: 'codeGenerated',
+      args: [codeHash],
+    });
+
+    return {
+      codeHash,
+      consumed,
+      generated,
+    };
+  } catch (error) {
+    return {
+      codeHash: 'TBC/gateway read failed',
+      consumed: error instanceof Error ? error.message : 'TBC/gateway read failed',
+      generated: 'TBC/gateway read failed',
+    };
+  }
+}
+
+async function readFundedState(collection: Address, tokenId: bigint) {
+  const gasSponsorVault = flowConfig.contracts[target].gasSponsorVault;
+  const centralVault = flowConfig.contracts[target].centralVault;
+  let gasReserveWei = 'TBC/no gas sponsor vault configured';
+  let nativeBalanceWei = 'TBC/no central vault configured';
+
+  if (gasSponsorVault !== ZERO_ADDRESS) {
+    try {
+      const vaultArtifact = loadArtifact('MogateGasSponsorVault');
+      const reserve = await publicClient.readContract({
+        address: gasSponsorVault,
+        abi: vaultArtifact.abi,
+        functionName: 'gasReserve',
+        args: [collection, tokenId],
+      });
+      gasReserveWei = String(reserve);
+    } catch {
+      gasReserveWei = 'TBC/gas reserve read failed';
+    }
+  }
+
+  if (centralVault !== ZERO_ADDRESS) {
+    try {
+      const vaultArtifact = loadArtifact('MogateCentralVault');
+      const balance = await publicClient.readContract({
+        address: centralVault,
+        abi: vaultArtifact.abi,
+        functionName: 'nativeBalance',
+        args: [collection, tokenId],
+      });
+      nativeBalanceWei = String(balance);
+    } catch {
+      nativeBalanceWei = 'TBC/central vault read failed';
+    }
+  }
+
+  return {
+    nativeBalanceWei,
+    gasReserveWei,
+  };
 }
 
 function getEnvelope(input: unknown) {
@@ -206,5 +334,23 @@ function normalizePrivateKey(value: string | undefined): Hex | undefined {
   if (/^0x[0-9a-fA-F]{64}$/.test(trimmed)) return trimmed as Hex;
   if (/^[0-9a-fA-F]{64}$/.test(trimmed)) return `0x${trimmed}` as Hex;
 
-  throw new Error('PVT_KEY_MERCHANT_EXECUTOR must be a 32-byte private key, with or without 0x prefix');
+  console.warn('PVT_KEY_MERCHANT_EXECUTOR is malformed. Expected a 32-byte private key, with or without 0x prefix.');
+  return undefined;
 }
+
+const erc721ReadAbi = [
+  {
+    inputs: [{ name: 'tokenId', type: 'uint256' }],
+    name: 'ownerOf',
+    outputs: [{ name: 'owner', type: 'address' }],
+    stateMutability: 'view',
+    type: 'function',
+  },
+  {
+    inputs: [{ name: 'tokenId', type: 'uint256' }],
+    name: 'tokenURI',
+    outputs: [{ name: 'uri', type: 'string' }],
+    stateMutability: 'view',
+    type: 'function',
+  },
+] as const;

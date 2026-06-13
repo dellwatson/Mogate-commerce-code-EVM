@@ -1,12 +1,15 @@
+import { config as loadEnv } from "dotenv";
+import { fileURLToPath } from "node:url";
 import {
   type Address,
   type Hex,
-  PaymentCodeGenerationMode,
   SponsorMode,
   VisibilityPaymentCode,
   ZERO_ADDRESS,
   ZERO_BYTES32,
 } from "../../packages/sdk/payment-code";
+
+loadEnv({ path: fileURLToPath(new URL("../../.env", import.meta.url)) });
 
 export type NetworkTarget = "sepolia" | "anvil";
 
@@ -49,10 +52,10 @@ export type SponsorGasVariantCase = {
   sponsor_gas_type: Exclude<SponsorGasType, "">;
   reservation_type: ReservationType;
 };
-export type InitialTransferGasMode = "no-sponsor" | "sponsor-gas-tbc";
-export type PaymentCodeRecipientMode = "locked" | "free";
+export type MintRecipientMode = "alice" | "bob";
+export type BobNftExecutionAction = "transfer" | "burn" | "unwrap";
+export type PaymentCodeGenerationRoute = "offchain" | "onchain";
 export type VisibilityConfig = "auto" | VisibilityPaymentCode;
-export type SponsorModeConfig = "from-giftcard" | SponsorMode;
 export type ExpiryConfig =
   | ""
   | "none"
@@ -78,6 +81,100 @@ export type Erc721mgMintConfig = {
   uri: string;
   cipher_ref: string;
   key_handle: string;
+};
+export type RecentMintedConfig = {
+  network: "" | NetworkTarget;
+  chainId: string;
+  minty_type: "" | MintyType;
+  giftcard_type: "" | "voucher" | "funded";
+  funding_variant: string;
+  collection: Address;
+  tokenId: string;
+  minted_to_role: "" | MintRecipientMode;
+  minted_to: Address;
+  current_owner: Address;
+  metadata_uri: string;
+  sponsor_gas_type: SponsorGasType;
+  reservation_type: ReservationType;
+  sponsor_gas_eth: string;
+  gas_sponsor_vault: Address;
+  central_vault: Address;
+};
+export type RecentGeneratedCodeConfig = {
+  network: "" | NetworkTarget;
+  chainId: string;
+  generation_route: "" | PaymentCodeGenerationRoute;
+  code_file: string;
+  code_preview: string;
+  paymentCodeGateway: Address;
+  collection: Address;
+  tokenId: string;
+  holder: Address;
+  recipient: Address;
+  visibilityPaymentCode: "" | VisibilityPaymentCode;
+  expiry: string;
+  rulesHash: Hex;
+  signedSponsorMode: "" | SponsorMode;
+  reimbursementLimitEth: string;
+};
+export type MerchantConsumeConfig = {
+  recipient: Address; // Merchant settlement/NFT recipient. For locked codes, this must equal paymentCode.intent.recipient.
+  executor: string | undefined; // Direct executor private key. Example: process.env.PVT_KEY_MERCHANT_EXECUTOR.
+  sponsor_by_merchant: boolean; // True means executor/merchant pays tx gas, matching the var_B economics. Final policy is code-config driven.
+};
+export type RecentMerchantConsumptionConfig = {
+  network: "" | NetworkTarget;
+  chainId: string;
+  status: "" | "passed" | "failed";
+  consumed_at: string;
+  paymentCodeGateway: Address;
+  collection: Address;
+  tokenId: string;
+  holder: Address;
+  recipient: Address;
+  executor: Address;
+  owner_before: Address;
+  owner_after: Address;
+  tx_hash: "" | Hex;
+  merchant_native_before_wei: string;
+  merchant_native_after_wei: string;
+  merchant_tx_cost_wei: string;
+  gas_reimbursed_wei: string;
+  failure_reason: string;
+};
+export type RecentBobExecutionConfig = {
+  network: "" | NetworkTarget;
+  chainId: string;
+  status: "" | "passed" | "not-executed" | "failed";
+  executed_at: string;
+  action: "" | BobNftExecutionAction;
+  collection_id: Address;
+  nft_id: string;
+  minty_type: "" | MintyType;
+  giftcard_type: "" | "voucher" | "funded";
+  holder_bob: Address;
+  action_target: Address;
+  executor: Address;
+  executor_role: string;
+  owner_before: Address;
+  owner_after: Address;
+  tx_hash: "" | Hex;
+  sponsor_gas_type: SponsorGasType;
+  reservation_type: ReservationType;
+  sponsor_route: string;
+  gas_sponsor: Address;
+  reserve_location: "" | "none" | "vault" | "direct-NFT";
+  reserve_before_wei: string;
+  reserve_after_wei: string;
+  reimbursed_wei: string;
+  reserve_spent_percent: string;
+  bob_native_before_wei: string;
+  bob_native_after_wei: string;
+  executor_native_before_wei: string;
+  executor_native_after_wei: string;
+  executor_tx_cost_wei: string;
+  executor_net_delta_wei: string;
+  failure_reason: string;
 };
 
 export const sponsorGasVariantCases = [
@@ -121,7 +218,7 @@ export function isReservedGasSponsorType(
 
 export const programmablePaymentConfig = {
   network: {
-    target: "sepolia" as NetworkTarget,
+    target: "anvil" as NetworkTarget,
     codePrefix: {
       sepolia: "sep",
       anvil: "anvil",
@@ -157,7 +254,7 @@ export const programmablePaymentConfig = {
       nft_erc721mg_va: "0x0000000000000000000000000000000000000000" as Address,
       nft_erc721mg_a: "0x0000000000000000000000000000000000000000" as Address,
       nft_erc721mg_e: "0x0000000000000000000000000000000000000000" as Address,
-      gasSponsorVault: "0x0000000000000000000000000000000000000000" as Address,
+      gasSponsorVault: "0x411d575c0381a758d7ed690d248df33c78203387" as Address,
       centralVault: "0x0000000000000000000000000000000000000000" as Address,
       mockUSDC: "0x0000000000000000000000000000000000000000" as Address,
     },
@@ -165,13 +262,13 @@ export const programmablePaymentConfig = {
       mintAuthorityGateway:
         "0x0000000000000000000000000000000000000000" as Address,
       paymentCodeGateway:
-        "0x0000000000000000000000000000000000000000" as Address,
-      nft_erc721: "0x16f0eb9cd042e3d9e519baf660c18f4e8e4ef93e" as Address,
+        "0xe2eec3443af330514e9fb6b3fa6880f56c069d8c" as Address,
+      nft_erc721: "0x4066b3aedf992980618a0aead2bb4f87a00a9f49" as Address,
       nft_erc721mg: "0x0000000000000000000000000000000000000000" as Address,
       nft_erc721mg_va: "0x0000000000000000000000000000000000000000" as Address,
       nft_erc721mg_a: "0x0000000000000000000000000000000000000000" as Address,
       nft_erc721mg_e: "0x0000000000000000000000000000000000000000" as Address,
-      gasSponsorVault: "0xfe9df23d3efab6cc71d3395affb3aa505d1935eb" as Address,
+      gasSponsorVault: "0xd290428e60932a34551cd385adcbb9faf8850c89" as Address,
       centralVault: "0x0000000000000000000000000000000000000000" as Address,
       mockUSDC: "0x0000000000000000000000000000000000000000" as Address,
     },
@@ -187,8 +284,9 @@ export const programmablePaymentConfig = {
   // The six non-empty sponsor variants are exported as sponsorGasVariantCases.
   mint_config: {
     minty_type: "erc721" as MintyType,
+    mint_to: "bob" as MintRecipientMode, // "alice" = mint to self, "bob" = hand giftcard to Bob immediately
     sponsor_gas_type: "var_A" as SponsorGasType,
-    reservation_type: "vault" as ReservationType,
+    reservation_type: "direct-NFT" as ReservationType,
     metadata_uri:
       "https://encorestatic.com/b/1v3tm0kb0mg6uavp66q0/giftcard_71_1780400738869.json",
     metadata_obj: {
@@ -212,22 +310,127 @@ export const programmablePaymentConfig = {
     } satisfies Erc721mgMintConfig,
     sponsor_gas_eth: "0.003",
   },
+  recent_minted: {
+    network: "anvil" as "" | NetworkTarget,
+    chainId: "31337",
+    minty_type: "erc721" as "" | MintyType,
+    giftcard_type: "voucher" as "" | "voucher" | "funded",
+    funding_variant: "none",
+    collection: "0x4066b3aedf992980618a0aead2bb4f87a00a9f49" as Address,
+    tokenId: "2",
+    minted_to_role: "bob" as "" | MintRecipientMode,
+    minted_to: "0x1A98A4C71912e31a512DCBdEc061c36E75119278" as Address,
+    current_owner: "0x1A98A4C71912e31a512DCBdEc061c36E75119278" as Address,
+    metadata_uri: "https://encorestatic.com/b/1v3tm0kb0mg6uavp66q0/giftcard_71_1780400738869.json",
+    sponsor_gas_type: "var_A" as SponsorGasType,
+    reservation_type: "direct-NFT" as ReservationType,
+    sponsor_gas_eth: "0.003",
+    gas_sponsor_vault: "0xd290428e60932a34551cd385adcbb9faf8850c89" as Address,
+    central_vault: "0x0000000000000000000000000000000000000000" as Address,
+  } satisfies RecentMintedConfig,
 
-  initialTransfer: {
-    enabled: true,
-    gasMode: "no-sponsor" as InitialTransferGasMode,
+  bobNftExecution: {
+    action: "transfer" as BobNftExecutionAction,
+    transfer_to: "0x000000000000000000000000000000000000bEEF" as Address,
   },
+
+  recent_bob_execution: {
+    network: "anvil" as "" | NetworkTarget,
+    chainId: "31337",
+    status: "passed" as "" | "passed" | "failed",
+    executed_at: "2026-06-13T17:27:13.774Z",
+    action: "transfer" as "" | BobNftExecutionAction,
+    collection_id: "0x16f0eb9cd042e3d9e519baf660c18f4e8e4ef93e" as Address,
+    nft_id: "2",
+    minty_type: "erc721" as "" | MintyType,
+    giftcard_type: "voucher" as "" | "voucher" | "funded",
+    holder_bob: "0x1A98A4C71912e31a512DCBdEc061c36E75119278" as Address,
+    action_target: "0x000000000000000000000000000000000000bEEF" as Address,
+    executor: "0xA31A54e4C258B1BE8cE887a2724906BfCe88Cc6A" as Address,
+    executor_role: "deployer",
+    owner_before: "0x1A98A4C71912e31a512DCBdEc061c36E75119278" as Address,
+    owner_after: "0x000000000000000000000000000000000000bEEF" as Address,
+    tx_hash:
+      "0xf229d557b6976caadf0d2831f87e8c12d99cda4c6b2d7c50ce521111bf80d183" as
+        | ""
+        | Hex,
+    sponsor_gas_type: "var_A" as SponsorGasType,
+    reservation_type: "vault" as ReservationType,
+    sponsor_route: "reserve-backed reimbursement",
+    gas_sponsor: "0xfe9df23d3efab6cc71d3395affb3aa505d1935eb" as Address,
+    reserve_location: "vault" as "" | "none" | "vault" | "direct-NFT",
+    reserve_before_wei: "3000000000000000",
+    reserve_after_wei: "0",
+    reimbursed_wei: "3000000000000000",
+    reserve_spent_percent: "100.00",
+    bob_native_before_wei: "0",
+    bob_native_after_wei: "0",
+    executor_native_before_wei: "1000000000000000000000",
+    executor_native_after_wei: "1000002764291461035499",
+    executor_tx_cost_wei: "235708538964501",
+    executor_net_delta_wei: "2764291461035499",
+    failure_reason: "",
+  } satisfies RecentBobExecutionConfig,
+  // if paymentcode is generating it onchain -> it can use gas sponsored too that's created either by varA,varA-7702 etc
 
   paymentCode: {
-    generationMode: PaymentCodeGenerationMode.SignatureOnly,
-    recipientMode: "locked" as PaymentCodeRecipientMode,
+    generation_route: "offchain" as PaymentCodeGenerationRoute,
+    merchant_sponsor: true, // true = merchant/recipient can submit/pay through the var_B next-person sponsor system.
+    recipient: "0xb82C17d56dEd14A8ebbf58268140e51c46B88234" as Address, // ZERO_ADDRESS = unlocked/free. Non-zero address = locked recipient.
+    // recipient: ZERO_ADDRESS as Address, // ZERO_ADDRESS = unlocked/free. Non-zero address = locked recipient. //ZERO ADDRESS CAN BE USED BY ANYONE MEANS
     visibilityPaymentCode: "auto" as VisibilityConfig,
-    expiry: "60s" as ExpiryConfig,
-    rulesHash: ZERO_BYTES32 as Hex,
-    sponsorMode: "from-giftcard" as SponsorModeConfig,
-    gasReimbursementLimitEth: "0.0",
-    lockedRecipient: ZERO_ADDRESS as Address,
+    expiry: "none" as ExpiryConfig,
+    rulesHash: ZERO_BYTES32 as Hex, // Optional hash of extra merchant/program rules. ZERO_BYTES32 means no extra rule document is bound to the code.
+    reimbursementLimitEth: "0.0", // Reserve reimbursement cap. Ignored when sponsor_gas_type resolves to var_B/merchant-pays. -->> IGNORE IF IT'S OFFCHAIN version
   },
+  //todo: include sponsor using: reserved-gas (which is varA, etc)
+
+  recent_generated_code: {
+    network: "anvil" as "" | NetworkTarget,
+    chainId: "31337",
+    generation_route: "offchain" as "" | PaymentCodeGenerationRoute,
+    code_file: "/Users/dellwatson/Desktop/MOGATE_DEFI/mogate-programmable-payment-evm/.mogate-flow/anvil-payment-code.txt",
+    code_preview: "anvil:MGPC1:eyJuZXR3b3Jr...yZS1vbmx5In0",
+    paymentCodeGateway: "0xe2eec3443af330514e9fb6b3fa6880f56c069d8c" as Address,
+    collection: "0x4066b3aedf992980618a0aead2bb4f87a00a9f49" as Address,
+    tokenId: "2",
+    holder: "0x1A98A4C71912e31a512DCBdEc061c36E75119278" as Address,
+    recipient: "0xb82C17d56dEd14A8ebbf58268140e51c46B88234" as Address,
+    visibilityPaymentCode: 0,
+    expiry: "none",
+    rulesHash: "0x0000000000000000000000000000000000000000000000000000000000000000" as Hex,
+    signedSponsorMode: 2,
+    reimbursementLimitEth: "0.003",
+  } satisfies RecentGeneratedCodeConfig,
+
+  merchant_consume: {
+    recipient: "0xb82C17d56dEd14A8ebbf58268140e51c46B88234" as Address,
+    executor: process.env.PVT_KEY_MERCHANT_EXECUTOR,
+    // executor submits the tx and pays gas, but does not have to be the recipient.
+    // Unlocked/free code behavior is TBC. Current contract sends unlocked codes to executor/msg.sender.
+    // Locked code behavior is strict: SDK/script must confirm code recipient == merchant_consume.recipient before executing.
+    sponsor_by_merchant: true,
+  } satisfies MerchantConsumeConfig,
+  recent_merchant_consumption: {
+    network: "anvil" as "" | NetworkTarget,
+    chainId: "31337",
+    status: "passed" as "" | "passed" | "failed",
+    consumed_at: "2026-06-13T19:45:51.350Z",
+    paymentCodeGateway: "0xe2eec3443af330514e9fb6b3fa6880f56c069d8c" as Address,
+    collection: "0x4066b3aedf992980618a0aead2bb4f87a00a9f49" as Address,
+    tokenId: "2",
+    holder: "0x1A98A4C71912e31a512DCBdEc061c36E75119278" as Address,
+    recipient: "0x1A98A4C71912e31a512DCBdEc061c36E75119278" as Address,
+    executor: "0x21093183C5568e3fB56d67425569Afa8191A5cB4" as Address,
+    owner_before: "0x1A98A4C71912e31a512DCBdEc061c36E75119278" as Address,
+    owner_after: "0x1A98A4C71912e31a512DCBdEc061c36E75119278" as Address,
+    tx_hash: "0xa0b93b88b30114553f5a12d4c9e8db39ac82922f64e674f2dc785d248a77e451" as "" | Hex,
+    merchant_native_before_wei: "1000000000000000000000",
+    merchant_native_after_wei: "999999967250015219344",
+    merchant_tx_cost_wei: "32749984780656",
+    gas_reimbursed_wei: "TBC: parse GasReimbursed event",
+    failure_reason: "",
+  } satisfies RecentMerchantConsumptionConfig,
 
   state: {
     sepolia: {

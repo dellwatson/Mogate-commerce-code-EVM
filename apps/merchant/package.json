@@ -3,6 +3,11 @@
   "version": "0.1.0",
   "type": "module",
   "private": true,
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5302",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 5302"
+  },
   "dependencies": {
     "@mogate/programmable-payment-sdk": "file:../../packages/sdk",
     "qrcode": "^1.5.4",

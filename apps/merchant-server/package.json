@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "type": "module",
   "private": true,
+  "scripts": {
+    "dev": "bun src/server.ts"
+  },
   "dependencies": {
     "@mogate/programmable-payment-sdk": "file:../../packages/sdk",
     "dotenv": "^16.4.7",

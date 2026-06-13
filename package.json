@@ -20,15 +20,15 @@
     "anvil:basic-sponsor-report": "tsx scripts/e2e/06-anvil-sponsor-variant-report.ts --network=anvil",
     "mint:giftcard": "tsx scripts/e2e/01-mint-giftcard.ts",
     "sponsor:gas-balance": "tsx scripts/e2e/02a-read-sponsor-gas.ts",
-    "transfer:alice-to-bob": "tsx scripts/e2e/02-transfer-alice-to-bob.ts",
-    "transfer:bob-sponsored": "tsx scripts/e2e/02b-bob-sponsored-transfer.ts",
+    "transfer:alice-to-bob": "tsx scripts/e2e/02c-transfer-alice-to-bob.ts",
+    "nft:bob-execute": "tsx scripts/e2e/02-bob-write-something.ts",
     "mint:deploy-erc721mg": "tsx scripts/mint/01-deploy-erc721mg.ts",
     "mint:erc721mg": "tsx scripts/mint/02-mint-erc721mg.ts",
     "flow:mint": "tsx scripts/e2e/01-mint-giftcard.ts",
     "flow:all": "npm run build && npm run flow:mint",
-    "dev:merchant": "vite --host 127.0.0.1 --port 5302 --config apps/merchant/vite.config.ts",
-    "dev:merchant-server": "bun apps/merchant-server/src/server.ts",
-    "dev:mogate": "vite --host 127.0.0.1 --port 5301 --config apps/mogate/vite.config.ts"
+    "dev:mogate": "bun run --cwd apps/mogate dev",
+    "dev:merchant": "bun run --cwd apps/merchant dev",
+    "dev:merchant-server": "bun run --cwd apps/merchant-server dev"
   },
   "dependencies": {
     "@fhenixprotocol/cofhe-contracts": "0.1.3",

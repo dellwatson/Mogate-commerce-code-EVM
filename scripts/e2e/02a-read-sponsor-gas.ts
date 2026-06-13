@@ -1,8 +1,11 @@
-import { readCurrentSponsorGasBalance } from './lib';
+import { assertNetworkReady, getChainId, getNetworkTarget, readCurrentSponsorGasBalance } from './lib';
 
 async function main() {
+  await assertNetworkReady('02a-read-sponsor-gas');
   const balance = await readCurrentSponsorGasBalance();
 
+  console.log('02a sponsor gas balance');
+  console.log(`- network: ${getNetworkTarget()} (chainId ${getChainId().toString()})`);
   console.log(
     JSON.stringify(
       {
@@ -22,6 +25,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(error);
+  console.error(error instanceof Error ? error.message : error);
   process.exitCode = 1;
 });

@@ -1,268 +1,151 @@
 # Anvil ERC721Basic Sponsor Variant Report
 
-Generated: `2026-06-13T12:31:28.815Z`
+Generated: `2026-06-13T13:21:33.911Z`
 
-This report tests the sponsor system after mint: Alice first transfers the NFT to Bob as setup, then Bob has `0` native gas and tries to move the NFT to recipient X.
+This is the single Anvil flow report for mint + post-mint sponsor execution.
+
+Flow: Alice mints the NFT directly to Bob, Bob is forced to `0` wei, a normal Bob EOA transfer is checked, then the configured sponsor route attempts Bob -> merchant recipient.
 
 Anvil uses `minty_type: "erc721"` only. `ERC721MG` and `ERC721MG-VA` require Sepolia/a real CoFHE environment.
 
-Alice -> Bob is only setup and is expected to pass. The real result is whether Bob -> recipient X works while Bob has `0` wei.
+The real result is whether Bob -> merchant recipient works while Bob has `0` wei. No Alice -> Bob transfer is part of this main report.
 
 ## Final Verdict
 
-PASS: 4 reserve-backed variants completed Bob -> recipient X using sponsored gas. 2 variants use different methods and are not executed by this reserve-reimbursement report.
+PASS: 5 routes executed Bob -> merchant recipient with Bob at 0 wei. 1 raw 7702-only row is still marked investigation/TBC. Normal Bob EOA transfer failed as expected in 6/6 rows.
 
 ## Address Legend
 
-- Alice / setup sender: `0xA31A54e4C258B1BE8cE887a2724906BfCe88Cc6A`
-- Bob / zero-native holder: `0x1A98A4C71912e31a512DCBdEc061c36E75119278`
-- recipient X for sponsored route: `0x000000000000000000000000000000000000bEEF`
-- executor / funded submitter: `0xA31A54e4C258B1BE8cE887a2724906BfCe88Cc6A`
-- normal EOA test target: `0x000000000000000000000000000000000000dEaD`
+- Alice / mint actor: `0xA31A...Cc6A`
+- Bob / zero-native holder: `0x1A98...9278`
+- Merchant recipient: `0x0000...bEEF`
+- Merchant executor: `0xA31A...Cc6A` (deployer-fallback-for-merchantExecutor)
+- normal EOA test target: `0x0000...dEaD`
 
-## Summary
+## Reserve-Backed Routes
 
-variant | final result | sponsor_gas_type | reservation_type | tokenId | Bob native wei | owner before Bob sponsored attempt | main action | Bob -> X result | recipient X | reserve location | reserve ETH before -> after | reimbursed ETH | final owner
---- | --- | --- | --- | ---: | ---: | --- | --- | --- | --- | --- | ---: | ---: | ---
-var_A vault | SUCCESS | var_A | vault | 1 | 0 | 0x1A98A4C71912e31a512DCBdEc061c36E75119278 | Bob -> recipient X via sponsoredTransfer | SUCCESS: NFT moved from Bob to recipient X | 0x000000000000000000000000000000000000bEEF | vault | 0.003 -> 0 | 0.003 | 0x000000000000000000000000000000000000bEEF
-var_A direct-NFT | SUCCESS | var_A | direct-NFT | 2 | 0 | 0x1A98A4C71912e31a512DCBdEc061c36E75119278 | Bob -> recipient X via sponsoredTransfer | SUCCESS: NFT moved from Bob to recipient X | 0x000000000000000000000000000000000000bEEF | direct-NFT | 0.003 -> 0 | 0.003 | 0x000000000000000000000000000000000000bEEF
-var_A-7702 vault | SUCCESS | var_A-7702 | vault | 3 | 0 | 0x1A98A4C71912e31a512DCBdEc061c36E75119278 | Bob -> recipient X via sponsoredTransfer | SUCCESS: NFT moved from Bob to recipient X | 0x000000000000000000000000000000000000bEEF | vault | 0.003 -> 0 | 0.003 | 0x000000000000000000000000000000000000bEEF
-var_A-7702 direct-NFT | SUCCESS | var_A-7702 | direct-NFT | 4 | 0 | 0x1A98A4C71912e31a512DCBdEc061c36E75119278 | Bob -> recipient X via sponsoredTransfer | SUCCESS: NFT moved from Bob to recipient X | 0x000000000000000000000000000000000000bEEF | direct-NFT | 0.003 -> 0 | 0.003 | 0x000000000000000000000000000000000000bEEF
-7702-only | DIFFERENT_ROUTE_7702_ONLY | 7702-only | none | 5 | 0 | 0x1A98A4C71912e31a512DCBdEc061c36E75119278 | different route: raw EIP-7702 delegated execution policy | NOT RUN HERE: raw 7702 route is investigation/TBC | 0x000000000000000000000000000000000000bEEF | none | 0 -> 0 | 0 | 0x1A98A4C71912e31a512DCBdEc061c36E75119278
-var_B | DIFFERENT_ROUTE_VAR_B | var_B | none | 6 | 0 | 0x1A98A4C71912e31a512DCBdEc061c36E75119278 | different route: next-person/merchant submits and pays gas | NOT RUN HERE: var_B merchant/next-person-pays route | 0x000000000000000000000000000000000000bEEF | none | 0 -> 0 | 0 | 0x1A98A4C71912e31a512DCBdEc061c36E75119278
+<table border="1" cellpadding="6" cellspacing="0" style="border-collapse: collapse;">
+<tr><th align="left">variant</th><th align="left">result</th><th align="left">reserve</th><th align="left">reserve ETH</th><th align="left">reimbursed</th><th align="left">final owner</th></tr>
+<tr><td>var_A vault</td><td><strong>SUCCESS</strong></td><td>vault</td><td>0.003 -> 0</td><td>0.003 ETH</td><td>0x0000...bEEF</td></tr>
+<tr><td>var_A direct-NFT</td><td><strong>SUCCESS</strong></td><td>direct-NFT</td><td>0.003 -> 0</td><td>0.003 ETH</td><td>0x0000...bEEF</td></tr>
+<tr><td>var_A-7702 vault</td><td><strong>SUCCESS</strong></td><td>vault</td><td>0.003 -> 0</td><td>0.003 ETH</td><td>0x0000...bEEF</td></tr>
+<tr><td>var_A-7702 direct-NFT</td><td><strong>SUCCESS</strong></td><td>direct-NFT</td><td>0.003 -> 0</td><td>0.003 ETH</td><td>0x0000...bEEF</td></tr>
+</table>
 
-## Details
+## Merchant-Pays / Policy Routes
 
-### var_A vault
+<table border="1" cellpadding="6" cellspacing="0" style="border-collapse: collapse;">
+<tr><th align="left">variant</th><th align="left">result</th><th align="left">gas payer</th><th align="left">executed</th><th align="left">final owner</th></tr>
+<tr><td>7702-only</td><td><strong>7702-ONLY TBC</strong></td><td>holder 7702 account</td><td>not run</td><td>0x1A98...9278</td></tr>
+<tr><td>var_B</td><td><strong>SUCCESS</strong></td><td>merchant / next person</td><td>yes</td><td>0x0000...bEEF</td></tr>
+</table>
 
-- final result: `SUCCESS`
-- collection: `0x16f0eb9cd042e3d9e519baf660c18f4e8e4ef93e`
-- tokenId: `1`
-- mint_config: `minty_type="erc721"`, `sponsor_gas_type="var_A"`, `reservation_type="vault"`
+## Variant Cards
 
-**Addresses**
+<table border="1" cellpadding="6" cellspacing="0" style="border-collapse: collapse; width: 100%;">
+<tr><th colspan="2" align="left">var_A vault - <strong>SUCCESS</strong></th></tr>
+<tr><td><strong>Config</strong></td><td>var_A / vault</td></tr>
+<tr><td><strong>Token</strong></td><td>#1 at 0x16f0...f93e</td></tr>
+<tr><td><strong>Bob holder state</strong></td><td>0x1A98...9278 owns before sponsor; Bob native = 0 wei</td></tr>
+<tr><td><strong>Normal Bob EOA tx</strong></td><td>failed as expected to 0x0000...dEaD</td></tr>
+<tr><td><strong>Sponsor execution route</strong></td><td>reserve-backed reimbursement</td></tr>
+<tr><td><strong>Merchant recipient</strong></td><td>0x0000...bEEF</td></tr>
+<tr><td><strong>Owner after sponsor attempt</strong></td><td>0x0000...bEEF</td></tr>
+<tr><td><strong>Bob execution</strong></td><td>passed</td></tr>
+<tr><td><strong>Failure</strong></td><td>none</td></tr>
+<tr><td><strong>Gas reserve</strong></td><td>vault; 0.003 -&gt; 0 ETH</td></tr>
+<tr><td><strong>Reimbursed</strong></td><td>0.003 ETH</td></tr>
+<tr><td><strong>Executor</strong></td><td>0xA31A...Cc6A (deployer-fallback-for-merchantExecutor)</td></tr>
+<tr><td><strong>Var_B allowed</strong></td><td>no</td></tr>
+<tr><td><strong>Note</strong></td><td>Reserve-funded sponsored execution works: Bob signs, executor submits, reserve reimburses executor.</td></tr>
+</table>
 
-- Alice / setup sender: `0xA31A54e4C258B1BE8cE887a2724906BfCe88Cc6A`
-- Bob / zero-native holder: `0x1A98A4C71912e31a512DCBdEc061c36E75119278`
-- recipient X for sponsored route: `0x000000000000000000000000000000000000bEEF`
-- normal EOA test target: `0x000000000000000000000000000000000000dEaD`
-- executor / funded submitter: `0xA31A54e4C258B1BE8cE887a2724906BfCe88Cc6A`
+<table border="1" cellpadding="6" cellspacing="0" style="border-collapse: collapse; width: 100%;">
+<tr><th colspan="2" align="left">var_A direct-NFT - <strong>SUCCESS</strong></th></tr>
+<tr><td><strong>Config</strong></td><td>var_A / direct-NFT</td></tr>
+<tr><td><strong>Token</strong></td><td>#2 at 0x16f0...f93e</td></tr>
+<tr><td><strong>Bob holder state</strong></td><td>0x1A98...9278 owns before sponsor; Bob native = 0 wei</td></tr>
+<tr><td><strong>Normal Bob EOA tx</strong></td><td>failed as expected to 0x0000...dEaD</td></tr>
+<tr><td><strong>Sponsor execution route</strong></td><td>reserve-backed reimbursement</td></tr>
+<tr><td><strong>Merchant recipient</strong></td><td>0x0000...bEEF</td></tr>
+<tr><td><strong>Owner after sponsor attempt</strong></td><td>0x0000...bEEF</td></tr>
+<tr><td><strong>Bob execution</strong></td><td>passed</td></tr>
+<tr><td><strong>Failure</strong></td><td>none</td></tr>
+<tr><td><strong>Gas reserve</strong></td><td>direct-NFT; 0.003 -&gt; 0 ETH</td></tr>
+<tr><td><strong>Reimbursed</strong></td><td>0.003 ETH</td></tr>
+<tr><td><strong>Executor</strong></td><td>0xA31A...Cc6A (deployer-fallback-for-merchantExecutor)</td></tr>
+<tr><td><strong>Var_B allowed</strong></td><td>no</td></tr>
+<tr><td><strong>Note</strong></td><td>Reserve-funded sponsored execution works: Bob signs, executor submits, reserve reimburses executor.</td></tr>
+</table>
 
-**Setup**
+<table border="1" cellpadding="6" cellspacing="0" style="border-collapse: collapse; width: 100%;">
+<tr><th colspan="2" align="left">var_A-7702 vault - <strong>SUCCESS</strong></th></tr>
+<tr><td><strong>Config</strong></td><td>var_A-7702 / vault</td></tr>
+<tr><td><strong>Token</strong></td><td>#3 at 0x16f0...f93e</td></tr>
+<tr><td><strong>Bob holder state</strong></td><td>0x1A98...9278 owns before sponsor; Bob native = 0 wei</td></tr>
+<tr><td><strong>Normal Bob EOA tx</strong></td><td>failed as expected to 0x0000...dEaD</td></tr>
+<tr><td><strong>Sponsor execution route</strong></td><td>reserve-backed reimbursement</td></tr>
+<tr><td><strong>Merchant recipient</strong></td><td>0x0000...bEEF</td></tr>
+<tr><td><strong>Owner after sponsor attempt</strong></td><td>0x0000...bEEF</td></tr>
+<tr><td><strong>Bob execution</strong></td><td>passed</td></tr>
+<tr><td><strong>Failure</strong></td><td>none</td></tr>
+<tr><td><strong>Gas reserve</strong></td><td>vault; 0.003 -&gt; 0 ETH</td></tr>
+<tr><td><strong>Reimbursed</strong></td><td>0.003 ETH</td></tr>
+<tr><td><strong>Executor</strong></td><td>0xA31A...Cc6A (deployer-fallback-for-merchantExecutor)</td></tr>
+<tr><td><strong>Var_B allowed</strong></td><td>no</td></tr>
+<tr><td><strong>Note</strong></td><td>Reserve funding works. This Anvil run uses the ERC721Basic signed fallback because the local Anvil version does not execute real EIP-7702 delegation.</td></tr>
+</table>
 
-- Alice -> Bob setup transfer: `passed`
-- owner after Alice -> Bob setup: `0x1A98A4C71912e31a512DCBdEc061c36E75119278`
-- Bob native before Bob-transfer checks: `0` wei
+<table border="1" cellpadding="6" cellspacing="0" style="border-collapse: collapse; width: 100%;">
+<tr><th colspan="2" align="left">var_A-7702 direct-NFT - <strong>SUCCESS</strong></th></tr>
+<tr><td><strong>Config</strong></td><td>var_A-7702 / direct-NFT</td></tr>
+<tr><td><strong>Token</strong></td><td>#4 at 0x16f0...f93e</td></tr>
+<tr><td><strong>Bob holder state</strong></td><td>0x1A98...9278 owns before sponsor; Bob native = 0 wei</td></tr>
+<tr><td><strong>Normal Bob EOA tx</strong></td><td>failed as expected to 0x0000...dEaD</td></tr>
+<tr><td><strong>Sponsor execution route</strong></td><td>reserve-backed reimbursement</td></tr>
+<tr><td><strong>Merchant recipient</strong></td><td>0x0000...bEEF</td></tr>
+<tr><td><strong>Owner after sponsor attempt</strong></td><td>0x0000...bEEF</td></tr>
+<tr><td><strong>Bob execution</strong></td><td>passed</td></tr>
+<tr><td><strong>Failure</strong></td><td>none</td></tr>
+<tr><td><strong>Gas reserve</strong></td><td>direct-NFT; 0.003 -&gt; 0 ETH</td></tr>
+<tr><td><strong>Reimbursed</strong></td><td>0.003 ETH</td></tr>
+<tr><td><strong>Executor</strong></td><td>0xA31A...Cc6A (deployer-fallback-for-merchantExecutor)</td></tr>
+<tr><td><strong>Var_B allowed</strong></td><td>no</td></tr>
+<tr><td><strong>Note</strong></td><td>Reserve funding works. This Anvil run uses the ERC721Basic signed fallback because the local Anvil version does not execute real EIP-7702 delegation.</td></tr>
+</table>
 
-**Main Check: Bob -> X**
+<table border="1" cellpadding="6" cellspacing="0" style="border-collapse: collapse; width: 100%;">
+<tr><th colspan="2" align="left">7702-only - <strong>7702-ONLY TBC</strong></th></tr>
+<tr><td><strong>Config</strong></td><td>7702-only / none</td></tr>
+<tr><td><strong>Token</strong></td><td>#5 at 0x16f0...f93e</td></tr>
+<tr><td><strong>Bob holder state</strong></td><td>0x1A98...9278 owns before sponsor; Bob native = 0 wei</td></tr>
+<tr><td><strong>Normal Bob EOA tx</strong></td><td>failed as expected to 0x0000...dEaD</td></tr>
+<tr><td><strong>Sponsor execution route</strong></td><td>7702-only raw delegated execution not run in this report</td></tr>
+<tr><td><strong>Merchant recipient</strong></td><td>0x0000...bEEF</td></tr>
+<tr><td><strong>Owner after sponsor attempt</strong></td><td>0x1A98...9278</td></tr>
+<tr><td><strong>Bob execution</strong></td><td>not-applicable</td></tr>
+<tr><td><strong>Failure</strong></td><td>none</td></tr>
+<tr><td><strong>Gas reserve</strong></td><td>none</td></tr>
+<tr><td><strong>Reimbursed</strong></td><td>0 ETH</td></tr>
+<tr><td><strong>Executor</strong></td><td>0xA31A...Cc6A (deployer-fallback-for-merchantExecutor)</td></tr>
+<tr><td><strong>Var_B allowed</strong></td><td>no</td></tr>
+<tr><td><strong>Note</strong></td><td>Different method per SPONSOR_GAS_VARIANTS.md: raw EIP-7702 delegated execution with no separate EIP-712 payment intent. Policy restrictions must live in delegated code or another policy layer. Investigation further.</td></tr>
+</table>
 
-- normal Bob EOA transfer with 0 wei: `failed as expected`
-- normal transfer failure reason: `The amount of gas provided for the transaction exceeds the limit allowed for the block.`
-- owner before sponsored attempt: `0x1A98A4C71912e31a512DCBdEc061c36E75119278`
-- reserve-funded sponsored Bob -> X transfer: `passed`
-- sponsored transfer failure reason: `none`
-- owner after sponsored attempt: `0x000000000000000000000000000000000000bEEF`
-
-**Gas Reserve**
-
-- gas reserve before: `0.003` ETH
-- gas reserve after: `0` ETH
-- gas reimbursed to executor: `0.003` ETH
-- executor balance before sponsored transfer: `999996037075314134717` wei
-- executor balance after sponsored transfer: `999998786286343541883` wei
-- note: Reserve-funded sponsored transfer works: Bob signs, executor submits, reserve reimburses executor.
-
-### var_A direct-NFT
-
-- final result: `SUCCESS`
-- collection: `0x16f0eb9cd042e3d9e519baf660c18f4e8e4ef93e`
-- tokenId: `2`
-- mint_config: `minty_type="erc721"`, `sponsor_gas_type="var_A"`, `reservation_type="direct-NFT"`
-
-**Addresses**
-
-- Alice / setup sender: `0xA31A54e4C258B1BE8cE887a2724906BfCe88Cc6A`
-- Bob / zero-native holder: `0x1A98A4C71912e31a512DCBdEc061c36E75119278`
-- recipient X for sponsored route: `0x000000000000000000000000000000000000bEEF`
-- normal EOA test target: `0x000000000000000000000000000000000000dEaD`
-- executor / funded submitter: `0xA31A54e4C258B1BE8cE887a2724906BfCe88Cc6A`
-
-**Setup**
-
-- Alice -> Bob setup transfer: `passed`
-- owner after Alice -> Bob setup: `0x1A98A4C71912e31a512DCBdEc061c36E75119278`
-- Bob native before Bob-transfer checks: `0` wei
-
-**Main Check: Bob -> X**
-
-- normal Bob EOA transfer with 0 wei: `failed as expected`
-- normal transfer failure reason: `The amount of gas provided for the transaction exceeds the limit allowed for the block.`
-- owner before sponsored attempt: `0x1A98A4C71912e31a512DCBdEc061c36E75119278`
-- reserve-funded sponsored Bob -> X transfer: `passed`
-- sponsored transfer failure reason: `none`
-- owner after sponsored attempt: `0x000000000000000000000000000000000000bEEF`
-
-**Gas Reserve**
-
-- gas reserve before: `0.003` ETH
-- gas reserve after: `0` ETH
-- gas reimbursed to executor: `0.003` ETH
-- executor balance before sponsored transfer: `999995259531793104741` wei
-- executor balance after sponsored transfer: `999998134271416788001` wei
-- note: Reserve-funded sponsored transfer works: Bob signs, executor submits, reserve reimburses executor.
-
-### var_A-7702 vault
-
-- final result: `SUCCESS`
-- collection: `0x16f0eb9cd042e3d9e519baf660c18f4e8e4ef93e`
-- tokenId: `3`
-- mint_config: `minty_type="erc721"`, `sponsor_gas_type="var_A-7702"`, `reservation_type="vault"`
-
-**Addresses**
-
-- Alice / setup sender: `0xA31A54e4C258B1BE8cE887a2724906BfCe88Cc6A`
-- Bob / zero-native holder: `0x1A98A4C71912e31a512DCBdEc061c36E75119278`
-- recipient X for sponsored route: `0x000000000000000000000000000000000000bEEF`
-- normal EOA test target: `0x000000000000000000000000000000000000dEaD`
-- executor / funded submitter: `0xA31A54e4C258B1BE8cE887a2724906BfCe88Cc6A`
-
-**Setup**
-
-- Alice -> Bob setup transfer: `passed`
-- owner after Alice -> Bob setup: `0x1A98A4C71912e31a512DCBdEc061c36E75119278`
-- Bob native before Bob-transfer checks: `0` wei
-
-**Main Check: Bob -> X**
-
-- normal Bob EOA transfer with 0 wei: `failed as expected`
-- normal transfer failure reason: `The amount of gas provided for the transaction exceeds the limit allowed for the block.`
-- owner before sponsored attempt: `0x1A98A4C71912e31a512DCBdEc061c36E75119278`
-- reserve-funded sponsored Bob -> X transfer: `passed`
-- sponsored transfer failure reason: `none`
-- owner after sponsored attempt: `0x000000000000000000000000000000000000bEEF`
-
-**Gas Reserve**
-
-- gas reserve before: `0.003` ETH
-- gas reserve after: `0` ETH
-- gas reimbursed to executor: `0.003` ETH
-- executor balance before sponsored transfer: `999994630343194442373` wei
-- executor balance after sponsored transfer: `999997524889680542143` wei
-- note: Reserve funding works. This Anvil run uses the ERC721Basic signed fallback because the local Anvil version does not execute real EIP-7702 delegation.
-
-### var_A-7702 direct-NFT
-
-- final result: `SUCCESS`
-- collection: `0x16f0eb9cd042e3d9e519baf660c18f4e8e4ef93e`
-- tokenId: `4`
-- mint_config: `minty_type="erc721"`, `sponsor_gas_type="var_A-7702"`, `reservation_type="direct-NFT"`
-
-**Addresses**
-
-- Alice / setup sender: `0xA31A54e4C258B1BE8cE887a2724906BfCe88Cc6A`
-- Bob / zero-native holder: `0x1A98A4C71912e31a512DCBdEc061c36E75119278`
-- recipient X for sponsored route: `0x000000000000000000000000000000000000bEEF`
-- normal EOA test target: `0x000000000000000000000000000000000000dEaD`
-- executor / funded submitter: `0xA31A54e4C258B1BE8cE887a2724906BfCe88Cc6A`
-
-**Setup**
-
-- Alice -> Bob setup transfer: `passed`
-- owner after Alice -> Bob setup: `0x1A98A4C71912e31a512DCBdEc061c36E75119278`
-- Bob native before Bob-transfer checks: `0` wei
-
-**Main Check: Bob -> X**
-
-- normal Bob EOA transfer with 0 wei: `failed as expected`
-- normal transfer failure reason: `The amount of gas provided for the transaction exceeds the limit allowed for the block.`
-- owner before sponsored attempt: `0x1A98A4C71912e31a512DCBdEc061c36E75119278`
-- reserve-funded sponsored Bob -> X transfer: `passed`
-- sponsored transfer failure reason: `none`
-- owner after sponsored attempt: `0x000000000000000000000000000000000000bEEF`
-
-**Gas Reserve**
-
-- gas reserve before: `0.003` ETH
-- gas reserve after: `0` ETH
-- gas reimbursed to executor: `0.003` ETH
-- executor balance before sponsored transfer: `999994183823569393480` wei
-- executor balance after sponsored transfer: `999997097894398218530` wei
-- note: Reserve funding works. This Anvil run uses the ERC721Basic signed fallback because the local Anvil version does not execute real EIP-7702 delegation.
-
-### 7702-only
-
-- final result: `DIFFERENT_ROUTE_7702_ONLY`
-- collection: `0x16f0eb9cd042e3d9e519baf660c18f4e8e4ef93e`
-- tokenId: `5`
-- mint_config: `minty_type="erc721"`, `sponsor_gas_type="7702-only"`, `reservation_type="none"`
-
-**Addresses**
-
-- Alice / setup sender: `0xA31A54e4C258B1BE8cE887a2724906BfCe88Cc6A`
-- Bob / zero-native holder: `0x1A98A4C71912e31a512DCBdEc061c36E75119278`
-- recipient X for sponsored route: `0x000000000000000000000000000000000000bEEF`
-- normal EOA test target: `0x000000000000000000000000000000000000dEaD`
-- executor / funded submitter: `0xA31A54e4C258B1BE8cE887a2724906BfCe88Cc6A`
-
-**Setup**
-
-- Alice -> Bob setup transfer: `passed`
-- owner after Alice -> Bob setup: `0x1A98A4C71912e31a512DCBdEc061c36E75119278`
-- Bob native before Bob-transfer checks: `0` wei
-
-**Main Check: Bob -> X**
-
-- normal Bob EOA transfer with 0 wei: `failed as expected`
-- normal transfer failure reason: `The amount of gas provided for the transaction exceeds the limit allowed for the block.`
-- owner before sponsored attempt: `0x1A98A4C71912e31a512DCBdEc061c36E75119278`
-- reserve-funded sponsored Bob -> X transfer: `not-applicable`
-- sponsored transfer failure reason: `none`
-- owner after sponsored attempt: `0x1A98A4C71912e31a512DCBdEc061c36E75119278`
-
-**Gas Reserve**
-
-- gas reserve before: `0` ETH
-- gas reserve after: `0` ETH
-- gas reimbursed to executor: `0` ETH
-- executor balance before sponsored transfer: `999996819767259347318` wei
-- executor balance after sponsored transfer: `999996819767259347318` wei
-- note: Different method per SPONSOR_GAS_VARIANTS.md: raw EIP-7702 delegated execution with no separate EIP-712 payment intent. Policy restrictions must live in delegated code or another policy layer. Investigation further.
-
-### var_B
-
-- final result: `DIFFERENT_ROUTE_VAR_B`
-- collection: `0x16f0eb9cd042e3d9e519baf660c18f4e8e4ef93e`
-- tokenId: `6`
-- mint_config: `minty_type="erc721"`, `sponsor_gas_type="var_B"`, `reservation_type="none"`
-
-**Addresses**
-
-- Alice / setup sender: `0xA31A54e4C258B1BE8cE887a2724906BfCe88Cc6A`
-- Bob / zero-native holder: `0x1A98A4C71912e31a512DCBdEc061c36E75119278`
-- recipient X for sponsored route: `0x000000000000000000000000000000000000bEEF`
-- normal EOA test target: `0x000000000000000000000000000000000000dEaD`
-- executor / funded submitter: `0xA31A54e4C258B1BE8cE887a2724906BfCe88Cc6A`
-
-**Setup**
-
-- Alice -> Bob setup transfer: `passed`
-- owner after Alice -> Bob setup: `0x1A98A4C71912e31a512DCBdEc061c36E75119278`
-- Bob native before Bob-transfer checks: `0` wei
-
-**Main Check: Bob -> X**
-
-- normal Bob EOA transfer with 0 wei: `failed as expected`
-- normal transfer failure reason: `The amount of gas provided for the transaction exceeds the limit allowed for the block.`
-- owner before sponsored attempt: `0x1A98A4C71912e31a512DCBdEc061c36E75119278`
-- reserve-funded sponsored Bob -> X transfer: `not-applicable`
-- sponsored transfer failure reason: `none`
-- owner after sponsored attempt: `0x1A98A4C71912e31a512DCBdEc061c36E75119278`
-
-**Gas Reserve**
-
-- gas reserve before: `0` ETH
-- gas reserve after: `0` ETH
-- gas reimbursed to executor: `0` ETH
-- executor balance before sponsored transfer: `999996575740842270464` wei
-- executor balance after sponsored transfer: `999996575740842270464` wei
-- note: Different method per SPONSOR_GAS_VARIANTS.md: next-person flow. The next person/merchant submits and pays gas upfront; EVM programmable payment code still executes through EIP-7702. Base var-B has no reimbursement unless combined with var-A/var-A+7702.
+<table border="1" cellpadding="6" cellspacing="0" style="border-collapse: collapse; width: 100%;">
+<tr><th colspan="2" align="left">var_B - <strong>SUCCESS</strong></th></tr>
+<tr><td><strong>Config</strong></td><td>var_B / none</td></tr>
+<tr><td><strong>Token</strong></td><td>#6 at 0x16f0...f93e</td></tr>
+<tr><td><strong>Bob holder state</strong></td><td>0x1A98...9278 owns before sponsor; Bob native = 0 wei</td></tr>
+<tr><td><strong>Normal Bob EOA tx</strong></td><td>failed as expected to 0x0000...dEaD</td></tr>
+<tr><td><strong>Sponsor execution route</strong></td><td>var_B merchant/next-person pays gas</td></tr>
+<tr><td><strong>Merchant recipient</strong></td><td>0x0000...bEEF</td></tr>
+<tr><td><strong>Owner after sponsor attempt</strong></td><td>0x0000...bEEF</td></tr>
+<tr><td><strong>Bob execution</strong></td><td>passed</td></tr>
+<tr><td><strong>Failure</strong></td><td>none</td></tr>
+<tr><td><strong>Gas reserve</strong></td><td>none</td></tr>
+<tr><td><strong>Reimbursed</strong></td><td>0 ETH</td></tr>
+<tr><td><strong>Executor</strong></td><td>0xA31A...Cc6A (deployer-fallback-for-merchantExecutor)</td></tr>
+<tr><td><strong>Var_B allowed</strong></td><td>yes</td></tr>
+<tr><td><strong>Note</strong></td><td>Merchant/next-person pays gas and receives the NFT. Local Anvil uses the signed fallback; production programmable-payment-code uses the holder EIP-7702 account path.</td></tr>
+</table>

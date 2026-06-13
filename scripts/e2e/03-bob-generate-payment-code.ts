@@ -1,4 +1,4 @@
-import { type Address } from "viem";
+import { type Address, formatEther } from "viem";
 import {
   PAYMENT_INTENT_TYPES,
   PaymentCodeGenerationMode,
@@ -13,17 +13,24 @@ import {
 } from "../../packages/sdk/payment-code";
 import { flowConfig, type AccountRole } from "./config";
 import {
+  assertNetworkReady,
   artifactForMintType,
+  configAddress,
   getChainId,
   getCodePrefix,
+  getNetworkTarget,
   getAccount,
+  getContractAddresses,
+  getPaymentCodePath,
   getPublicClient,
   getWalletClient,
   loadArtifact,
   parseExpirySeconds,
-  readState,
+  readCurrentSponsorGasBalance,
+  readStateWithRecentMinted,
   resolveGasLimit,
   resolveSponsorMode,
+  updateConfigRecentGeneratedCode,
   waitFor,
   writePaymentCode,
   writeState,
@@ -31,22 +38,32 @@ import {
 
 const holderRoles: AccountRole[] = ["alice", "bob"];
 
-const generate_config = {
-  // choices
-};
-
 async function main() {
-  const state = readState();
-  if (
-    !state.contracts.paymentCodeGateway ||
-    !state.giftcard
-  ) {
-    throw new Error("Missing giftcard/gateway state. Run flow:mint first.");
+  await assertNetworkReady('03-bob-generate-payment-code');
+  const state = readStateWithRecentMinted();
+  if (!state.giftcard) {
+    throw new Error("Missing recent minted giftcard. Run 01-mint-giftcard first.");
   }
 
   const publicClient = getPublicClient();
+  const generationMode = resolvePaymentCodeGenerationMode();
   const nftArtifact = loadArtifact(artifactForMintType(state.giftcard.mintyType));
   const tokenId = BigInt(state.giftcard.tokenId);
+
+  console.log("03 generate payment code");
+  console.log(`- network: ${getNetworkTarget()} (chainId ${getChainId().toString()})`);
+  console.log(`- giftcard: ${state.giftcard.mintyType} / ${state.giftcard.valueMode}`);
+  console.log(`- collection: ${state.giftcard.collection}`);
+  console.log(`- tokenId: ${state.giftcard.tokenId}`);
+  console.log(`- generation_route: ${flowConfig.paymentCode.generation_route}`);
+  console.log(`- recipient: ${flowConfig.paymentCode.recipient}`);
+  console.log(`- recipient rule: ${isUnlockedRecipient(flowConfig.paymentCode.recipient) ? 'unlocked/free' : 'locked'}`);
+  console.log(`- visibilityPaymentCode: ${flowConfig.paymentCode.visibilityPaymentCode}`);
+  console.log(`- expiry config: ${flowConfig.paymentCode.expiry}`);
+  console.log(`- rulesHash: ${flowConfig.paymentCode.rulesHash}`);
+  console.log(`- sponsor_gas_type source: ${flowConfig.mint_config.sponsor_gas_type || 'none'}`);
+  console.log(`- merchant_sponsor (var_B system): ${flowConfig.paymentCode.merchant_sponsor ? 'enabled' : 'disabled'}`);
+  console.log(`- config current_owner: ${state.giftcard.currentOwner}`);
 
   const currentOwner = (await publicClient.readContract({
     address: state.giftcard.collection,
@@ -54,6 +71,25 @@ async function main() {
     functionName: "ownerOf",
     args: [tokenId],
   })) as Address;
+  console.log(`- chain ownerOf(tokenId): ${currentOwner}`);
+
+  const configuredHolderRole = holderRoles.find(
+    (role) =>
+      getAccount(role).address.toLowerCase() === state.giftcard!.currentOwner.toLowerCase(),
+  );
+  if (!configuredHolderRole) {
+    throw new Error(
+      [
+        `Cannot generate payment code for tokenId ${state.giftcard.tokenId}.`,
+        `Config recent_minted.current_owner is ${state.giftcard.currentOwner}, not Alice/Bob.`,
+        '',
+        'This means the configured giftcard has already left Bob/Alice, usually because step 02 transferred it.',
+        'Programmable payment code must be generated before Bob transfers/unwraps/burns the giftcard.',
+        '',
+        'Next step: mint a fresh giftcard with 01, then run 03 before 02.',
+      ].join('\n'),
+    );
+  }
 
   const holderRole = holderRoles.find(
     (role) =>
@@ -61,16 +97,24 @@ async function main() {
   );
   if (!holderRole) {
     throw new Error(
-      `No configured private key for current holder ${currentOwner}`,
+      [
+        `Cannot generate payment code for tokenId ${state.giftcard.tokenId}.`,
+        `Current owner is ${currentOwner}, but configured holder keys only exist for Alice/Bob.`,
+        '',
+        'This usually means step 02 already transferred the NFT away.',
+        'Programmable payment code must be generated before Bob transfers/unwraps/burns the giftcard.',
+        '',
+        'Next step: mint a fresh giftcard with 01, then run 03 before 02.',
+      ].join('\n'),
     );
   }
 
+  const paymentCodeGateway = resolvePaymentCodeGateway(state);
+  console.log(`- paymentCodeGateway: ${paymentCodeGateway}`);
+
   const paymentCodeSecret = createPaymentCodeSecret();
-  const isFree = flowConfig.paymentCode.recipientMode === "free";
-  const lockedRecipient =
-    flowConfig.paymentCode.lockedRecipient === ZERO_ADDRESS
-      ? getAccount("merchantRecipient").address
-      : flowConfig.paymentCode.lockedRecipient;
+  const isFree = isUnlockedRecipient(flowConfig.paymentCode.recipient);
+  const recipient = flowConfig.paymentCode.recipient;
   const visibilityPaymentCode = resolveVisibility(isFree);
   const expiryDeltaSeconds = parseExpirySeconds(flowConfig.paymentCode.expiry);
   const expiry =
@@ -84,33 +128,40 @@ async function main() {
     );
   }
 
+  const sponsorMode = resolveSponsorMode();
+  const gasReimbursementLimit = resolveGasLimit();
+
+  console.log(`- current holder: ${currentOwner} (${holderRole})`);
+  console.log(`- resolved recipient: ${recipient}`);
+  console.log(`- resolved visibilityPaymentCode: ${visibilityPaymentCode}`);
+  console.log(`- resolved signed sponsorMode: ${sponsorMode}`);
+  console.log(`- reimbursementLimit: ${gasReimbursementLimit.toString()} wei (${formatEther(gasReimbursementLimit)} ETH)`);
+  console.log(`- expiry: ${expiry === 0n ? "none" : expiry.toString()}`);
+
   const intent = withPaymentCodeSecret(
     {
       collection: state.giftcard.collection,
       tokenId,
       holder: currentOwner,
-      recipient: isFree ? ZERO_ADDRESS : lockedRecipient,
+      recipient,
       nonce: BigInt(Date.now()),
       expiry,
       chainId: getChainId(),
       rulesHash: flowConfig.paymentCode.rulesHash,
       visibilityPaymentCode,
-      sponsorMode: resolveSponsorMode(),
-      gasReimbursementLimit: resolveGasLimit(),
+      sponsorMode,
+      gasReimbursementLimit,
     },
     paymentCodeSecret,
   );
 
   const domain = paymentCodeDomain(
     getChainId(),
-    state.contracts.paymentCodeGateway,
+    paymentCodeGateway,
   );
   let encoded: string;
 
-  if (
-    flowConfig.paymentCode.generationMode ===
-    PaymentCodeGenerationMode.SignatureOnly
-  ) {
+  if (generationMode === PaymentCodeGenerationMode.SignatureOnly) {
     const holderWallet = getWalletClient(holderRole);
     const holderSignature = await holderWallet.signTypedData({
       account: holderWallet.account,
@@ -123,27 +174,29 @@ async function main() {
     encoded = encodePaymentCode(
       createSignatureOnlyEnvelope({
         network: getCodePrefix(),
-        paymentCodeGateway: state.contracts.paymentCodeGateway,
+        paymentCodeGateway,
         intent,
         paymentCodeSecret,
         holderSignature,
       }),
     );
   } else {
+    await ensureOnchainGenerationCanBeSubmitted(currentOwner);
+
     const accountArtifact = loadArtifact("Mogate7702Account");
     const sponsorWallet = getWalletClient("merchantExecutor");
     const hash = await sponsorWallet.writeContract({
       address: currentOwner,
       abi: accountArtifact.abi,
       functionName: "generatePaymentCode",
-      args: [state.contracts.paymentCodeGateway, intent],
+      args: [paymentCodeGateway, intent],
     });
     await waitFor(hash);
 
     encoded = encodePaymentCode(
       createOnchainActivatedEnvelope({
         network: getCodePrefix(),
-        paymentCodeGateway: state.contracts.paymentCodeGateway,
+        paymentCodeGateway,
         intent,
         paymentCodeSecret,
       }),
@@ -151,6 +204,7 @@ async function main() {
   }
 
   writePaymentCode(encoded);
+  const paymentCodePath = getPaymentCodePath();
   writeState({
     ...state,
     giftcard: {
@@ -159,15 +213,89 @@ async function main() {
     },
     paymentCode: {
       encoded,
-      generationMode: flowConfig.paymentCode.generationMode,
+      generationMode,
       holder: currentOwner,
     },
   });
+  updateConfigRecentGeneratedCode({
+    network: getNetworkTarget(),
+    chainId: getChainId().toString(),
+    generation_route: flowConfig.paymentCode.generation_route,
+    code_file: paymentCodePath,
+    code_preview: previewCode(encoded),
+    paymentCodeGateway,
+    collection: state.giftcard.collection,
+    tokenId: tokenId.toString(),
+    holder: currentOwner,
+    recipient: intent.recipient,
+    visibilityPaymentCode,
+    expiry: expiry === 0n ? "none" : expiry.toString(),
+    rulesHash: flowConfig.paymentCode.rulesHash,
+    signedSponsorMode: sponsorMode,
+    reimbursementLimitEth: formatEther(gasReimbursementLimit),
+  });
 
-  console.log(
-    `generated ${flowConfig.paymentCode.generationMode} payment code for token ${tokenId.toString()}`,
-  );
+  console.log("result");
+  console.log(`- generated: ${generationMode}`);
+  console.log(`- code file: ${paymentCodePath}`);
+  console.log(`- code preview: ${previewCode(encoded)}`);
+  console.log("- updated config.recent_generated_code");
   console.log(encoded);
+}
+
+function resolvePaymentCodeGenerationMode() {
+  return flowConfig.paymentCode.generation_route === "offchain"
+    ? PaymentCodeGenerationMode.SignatureOnly
+    : PaymentCodeGenerationMode.OnchainActivated;
+}
+
+function resolvePaymentCodeGateway(state: ReturnType<typeof readStateWithRecentMinted>) {
+  const gateway =
+    configAddress(state.contracts.paymentCodeGateway) ??
+    configAddress(getContractAddresses(getNetworkTarget()).paymentCodeGateway);
+
+  if (!gateway) {
+    throw new Error(
+      [
+        "Missing paymentCodeGateway address.",
+        "Ownership is valid, but 03 cannot build a payment-code domain without the gateway contract.",
+        "",
+        "Deploy/configure MogatePaymentCodeGateway7702 for this network first.",
+        "Also remember: if step 02 already transferred this token, mint a fresh giftcard and run 03 before 02.",
+      ].join('\n'),
+    );
+  }
+
+  return gateway;
+}
+
+async function ensureOnchainGenerationCanBeSubmitted(holder: Address) {
+  const publicClient = getPublicClient();
+  const holderNative = await publicClient.getBalance({ address: holder });
+  if (holderNative > 0n) return;
+
+  const reserve = await readCurrentSponsorGasBalance().catch(() => undefined);
+  if (reserve && reserve.amountWei > 0n) {
+    console.log(
+      `onchain generation: holder has 0 wei; sponsor reserve available (${reserve.amountEth} ETH via ${reserve.location}).`,
+    );
+    return;
+  }
+
+  if (flowConfig.paymentCode.merchant_sponsor) {
+    console.log(
+      "onchain generation: holder has 0 wei and no reserve; merchant_sponsor is enabled, so merchantExecutor submits/pays through the var_B system.",
+    );
+    return;
+  }
+
+  throw new Error(
+    "onchain payment-code generation needs holder gas, a sponsored giftcard reserve, or paymentCode.merchant_sponsor=true.",
+  );
+}
+
+function isUnlockedRecipient(recipient: Address) {
+  return recipient.toLowerCase() === ZERO_ADDRESS;
 }
 
 function resolveVisibility(isFree: boolean) {
@@ -178,7 +306,12 @@ function resolveVisibility(isFree: boolean) {
     : VisibilityPaymentCode.Public;
 }
 
+function previewCode(code: string) {
+  if (code.length <= 40) return code;
+  return `${code.slice(0, 24)}...${code.slice(-12)}`;
+}
+
 main().catch((error) => {
-  console.error(error);
+  console.error(error instanceof Error ? error.message : error);
   process.exitCode = 1;
 });

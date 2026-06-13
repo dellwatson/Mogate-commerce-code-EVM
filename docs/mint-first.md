@@ -6,6 +6,10 @@ This repo keeps the collection contracts organized under
 `contracts/collections/`. Programmable payment-code generation/consumption is
 intentionally not part of the active mint flow yet.
 
+Short human-readable payment codes are documented in
+`docs/SHORT_PAYMENT_CODES.md`, but that work is **on hold**. The current protocol
+keeps using self-contained payment-code packages.
+
 ## Collection Contracts
 
 - `contracts/collections/ERC721MG.sol`
@@ -23,6 +27,10 @@ intentionally not part of the active mint flow yet.
 
 `ERC721MG-A` and `ERC721MG-E` are still TBC and are not part of this mint pass.
 
+`contracts/references/AuthorityMintGateway.fhe.faucet.sol` is reference-only
+source copied from the earlier gateway direction. It is kept near contracts for
+comparison, not as an active deploy target.
+
 ## Config
 
 Mint config lives in `scripts/e2e/config.ts`.
@@ -35,6 +43,7 @@ require Sepolia/a real CoFHE environment.
 ```ts
 mint_config: {
   minty_type: "erc721",
+  mint_to: "bob",
   sponsor_gas_type: "var_A",
   reservation_type: "vault",
   metadata_uri: "...",
@@ -56,17 +65,34 @@ mint_config: {
 }
 ```
 
+`mint_to` controls the first owner:
+
+- `"alice"` means Alice mints to herself.
+- `"bob"` means Alice mints and gives the giftcard to Bob immediately.
+
+Step 2 uses local config in `scripts/e2e/02-bob-write-something.ts`, with
+fallback to global `bobNftExecution`:
+
+```ts
+bobNftExecution: {
+  action: "transfer", // "transfer" | "burn" | "unwrap"
+  transfer_to: "0x000000000000000000000000000000000000bEEF",
+}
+```
+
+`transfer_to` is only used when `action` is `"transfer"`.
+
 Valid sponsor/reservation combinations:
 
-| case | sponsor_gas_type | reservation_type | reserve created at mint |
-| --- | --- | --- | --- |
-| no sponsor | `""` | `""` | no |
-| var_A vault | `"var_A"` | `"vault"` | yes |
-| var_A direct-NFT | `"var_A"` | `"direct-NFT"` | yes |
-| var_A-7702 vault | `"var_A-7702"` | `"vault"` | yes |
-| var_A-7702 direct-NFT | `"var_A-7702"` | `"direct-NFT"` | yes |
-| 7702-only | `"7702-only"` | `""` | no |
-| var_B | `"var_B"` | `""` | no |
+| case                  | sponsor_gas_type | reservation_type | reserve created at mint |
+| --------------------- | ---------------- | ---------------- | ----------------------- |
+| no sponsor            | `""`             | `""`             | no                      |
+| var_A vault           | `"var_A"`        | `"vault"`        | yes                     |
+| var_A direct-NFT      | `"var_A"`        | `"direct-NFT"`   | yes                     |
+| var_A-7702 vault      | `"var_A-7702"`   | `"vault"`        | yes                     |
+| var_A-7702 direct-NFT | `"var_A-7702"`   | `"direct-NFT"`   | yes                     |
+| 7702-only             | `"7702-only"`    | `""`             | no                      |
+| var_B                 | `"var_B"`        | `""`             | no                      |
 
 The six non-empty sponsor variants are exported from config as
 `sponsorGasVariantCases`. `reservation_type` is only valid for `var_A` and
@@ -108,31 +134,80 @@ Run the ERC721Basic six-sponsor-variant report on Anvil:
 npm run anvil:basic-sponsor-report
 ```
 
+This writes the single flow report at
+`scripts/e2e/anvil-basic-sponsor-report.md`. It mints each ERC721Basic test
+giftcard directly to Bob, resets Bob to `0` wei, proves a normal Bob EOA
+transfer cannot pay gas, then runs the configured sponsor route to the merchant
+recipient. In this report, `var_B` is the merchant/next-person-pays route.
+
 Run the focused reserve-backed sponsor-gas flow on Anvil:
 
 ```bash
 npm run anvil:prepare-basic
 npm run mint:giftcard -- --network=anvil
-npm run transfer:alice-to-bob -- --network=anvil
 npm run sponsor:gas-balance -- --network=anvil
-npm run transfer:bob-sponsored -- --network=anvil
+npm run nft:bob-execute -- --network=anvil
 ```
 
-`transfer:alice-to-bob` is only the normal ownership handoff. The sponsor-system
-test is `transfer:bob-sponsored`, and that route is specifically for
-`var_A + vault`, `var_A + direct-NFT`, `var_A-7702 + vault`, or
-`var_A-7702 + direct-NFT`. Bob is reset to `0` native gas on Anvil, signs the
-sponsored transfer authorization, and a funded executor submits the transaction
-while being reimbursed from the configured giftcard gas reserve. `7702-only` and
-`var_B` are different methods from `docs/SPONSOR_GAS_VARIANTS.md`, not failed
-reserve-backed tests: `7702-only` is raw delegated execution/policy
-investigation, and `var_B` is the next-person/merchant-pays flow.
+`nft:bob-execute` is step 2. Bob is reset to `0` native gas on Anvil, signs the
+configured scoped NFT action, and a funded executor submits it. Supported
+actions are `transfer`, `burn`, and `unwrap`.
+
+The primary step-02 file is `scripts/e2e/02-bob-write-something.ts`. Its local
+`bob_execution_config` owns action/executor test knobs; tokenId, collection,
+network, contracts, and account roles still come from shared config/state.
+
+This script mutates the NFT. If the configured action transfers, burns, or
+unwraps the token, run payment-code generation from a fresh mint or before this
+step, because programmable payment codes only apply before SBT/unwrap.
+
+For `var_A + vault`, `var_A + direct-NFT`, `var_A-7702 + vault`, and
+`var_A-7702 + direct-NFT`, the giftcard gas reserve reimburses the executor.
+For `var_B`, the executor/next person pays and there is no reimbursement in the
+base route. `7702-only` is a different raw delegated execution/policy
+investigation route and is not executed by the Anvil signed-action fallback.
+
+`transfer:alice-to-bob` now points to `02c-transfer-alice-to-bob.ts` and is only
+an optional handoff fallback when `mint_config.mint_to` is `"alice"`. Its small
+handoff settings live inside that script; collection and tokenId still come from
+the shared `.mogate-flow` state.
+
+Payment-code generation uses:
+
+```ts
+paymentCode: {
+  generation_route: "offchain", // "offchain" | "onchain"
+  recipient: "0x0000000000000000000000000000000000000000", // zero = unlocked/free, non-zero = locked
+}
+```
+
+`offchain` creates a signature-only payment code. `onchain` calls the
+7702/account activation route; if the holder has `0` wei, the script checks for
+a sponsor reserve first and otherwise uses
+`paymentCode.merchant_sponsor` to allow the merchant/recipient-sponsored var_B
+route. The signed payment intent's low-level `sponsorMode` is derived from
+`mint_config.sponsor_gas_type`: var_A/var_A-7702 with a reserve becomes reserved
+reimbursement, while var_B becomes recipient/merchant pays.
 
 Read the configured sponsor-gas reserve without transferring:
 
 ```bash
 npm run sponsor:gas-balance -- --network=anvil
 ```
+
+Merchant consume uses two separate addresses:
+
+```ts
+merchant_consume: {
+  recipient: "0x...", // where the NFT should land
+  executor: process.env.PVT_KEY_MERCHANT_EXECUTOR, // private key that submits the tx and pays gas
+}
+```
+
+For locked payment codes, the SDK/script must confirm the decoded code recipient
+equals `merchant_consume.recipient` before spending gas. For unlocked/free codes,
+the current contract sends the NFT to executor/msg.sender; separate unlocked
+recipient routing is left TBC.
 
 Deploy ERC721MG:
 

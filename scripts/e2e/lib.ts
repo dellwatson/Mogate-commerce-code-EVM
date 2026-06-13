@@ -25,6 +25,10 @@ import {
   type ExpiryConfig,
   type MintyType,
   type NetworkTarget,
+  type RecentBobExecutionConfig,
+  type RecentGeneratedCodeConfig,
+  type RecentMerchantConsumptionConfig,
+  type RecentMintedConfig,
 } from './config';
 
 const rootDir = fileURLToPath(new URL('../..', import.meta.url));
@@ -110,6 +114,62 @@ export function getPublicClient() {
   });
 }
 
+export async function assertNetworkReady(scriptName: string) {
+  const target = getNetworkTarget();
+  const rpcUrl = getRpcUrl(target);
+  let chainId: number;
+
+  try {
+    chainId = await getPublicClient().getChainId();
+  } catch (error) {
+    if (target === 'anvil') {
+      throw new Error(
+        [
+          `${scriptName}: Anvil RPC is not reachable at ${rpcUrl}.`,
+          '',
+          'Start Anvil in another terminal first:',
+          '  anvil --host 127.0.0.1 --port 8545 --chain-id 31337',
+          '',
+          'Then prepare local contracts once per fresh Anvil process:',
+          '  npm run anvil:prepare-basic',
+        ].join('\n'),
+        { cause: error },
+      );
+    }
+
+    throw error;
+  }
+
+  const expectedChainId = Number(getChainId(target));
+  if (chainId !== expectedChainId) {
+    throw new Error(
+      `${scriptName}: RPC ${rpcUrl} is chainId ${chainId}, expected ${expectedChainId} for ${target}.`,
+    );
+  }
+}
+
+export async function requireAnvilPrepared(
+  label: string,
+  address: Address | undefined,
+) {
+  if (getNetworkTarget() !== 'anvil' || !address || address.toLowerCase() === ZERO_ADDRESS) {
+    return;
+  }
+
+  const code = await getPublicClient().getCode({ address });
+  if (code && code !== '0x') return;
+
+  throw new Error(
+    [
+      `${label}: configured Anvil contract has no code at ${address}.`,
+      '',
+      'This usually means Anvil was restarted, so the old config address points to an empty fresh chain.',
+      'Run this before the e2e scripts:',
+      '  npm run anvil:prepare-basic',
+    ].join('\n'),
+  );
+}
+
 export function getAccount(role: AccountRole) {
   const accountConfig = flowConfig.accounts[role];
   const privateKey = normalizePrivateKey(
@@ -165,13 +225,194 @@ export function writePaymentCode(code: string) {
   writeFileSync(path, `${code}\n`);
 }
 
+export function updateConfigRecentMinted(recent: RecentMintedConfig) {
+  updateConfigObject('recent_minted', 'RecentMintedConfig', recentToTsObject(recent));
+}
+
+export function updateConfigRecentGeneratedCode(recent: RecentGeneratedCodeConfig) {
+  updateConfigObject(
+    'recent_generated_code',
+    'RecentGeneratedCodeConfig',
+    recentToTsObject(recent),
+  );
+}
+
+export function updateConfigRecentBobExecution(recent: RecentBobExecutionConfig) {
+  updateConfigObject(
+    'recent_bob_execution',
+    'RecentBobExecutionConfig',
+    recentToTsObject(recent, 'bob_execution'),
+  );
+}
+
+export function updateConfigRecentMerchantConsumption(recent: RecentMerchantConsumptionConfig) {
+  updateConfigObject(
+    'recent_merchant_consumption',
+    'RecentMerchantConsumptionConfig',
+    recentToTsObject(recent, 'merchant_consumption'),
+  );
+}
+
+export function recentMintedGiftcardFromConfig(): FlowState['giftcard'] | undefined {
+  const recent = flowConfig.recent_minted;
+  if (!recent.tokenId || !configAddress(recent.collection)) return undefined;
+
+  return {
+    mintyType: recent.minty_type as MintyType,
+    valueMode: recent.giftcard_type || 'voucher',
+    fundingVariant: recent.funding_variant,
+    tokenId: recent.tokenId,
+    collection: recent.collection,
+    metadataUri: recent.metadata_uri,
+    currentOwner: recent.current_owner,
+  };
+}
+
+export function recentMintedConfigFromState(
+  state: FlowState,
+  currentOwner = state.giftcard?.currentOwner,
+): RecentMintedConfig {
+  if (!state.giftcard || !currentOwner) {
+    throw new Error('Missing giftcard state for recent_minted update');
+  }
+
+  return {
+    network: state.network,
+    chainId: state.chainId,
+    minty_type: state.giftcard.mintyType,
+    giftcard_type: state.giftcard.valueMode,
+    funding_variant: state.giftcard.fundingVariant,
+    collection: state.giftcard.collection,
+    tokenId: state.giftcard.tokenId,
+    minted_to_role: flowConfig.recent_minted.minted_to_role || flowConfig.mint_config.mint_to,
+    minted_to: configAddress(flowConfig.recent_minted.minted_to) ?? state.giftcard.currentOwner,
+    current_owner: currentOwner,
+    metadata_uri: state.giftcard.metadataUri,
+    sponsor_gas_type: flowConfig.mint_config.sponsor_gas_type,
+    reservation_type: flowConfig.mint_config.reservation_type,
+    sponsor_gas_eth: flowConfig.mint_config.sponsor_gas_eth,
+    gas_sponsor_vault:
+      state.contracts.gasSponsorVault ??
+      configAddress(flowConfig.recent_minted.gas_sponsor_vault) ??
+      ZERO_ADDRESS,
+    central_vault:
+      state.contracts.centralVault ??
+      configAddress(flowConfig.recent_minted.central_vault) ??
+      ZERO_ADDRESS,
+  };
+}
+
+export function readStateWithRecentMinted(): FlowState {
+  const state = readState();
+  const recentGiftcard = recentMintedGiftcardFromConfig();
+  if (!recentGiftcard) return state;
+
+  return {
+    ...state,
+    giftcard: recentGiftcard,
+  };
+}
+
 export function readPaymentCode() {
+  const recentCodeFile = flowConfig.recent_generated_code.code_file;
+  if (recentCodeFile && existsSync(recentCodeFile)) {
+    return readFileSync(recentCodeFile, 'utf8').trim();
+  }
+
   const stateCode = readState().paymentCode?.encoded;
   if (stateCode) return stateCode;
 
   const path = getPaymentCodePath();
   if (!existsSync(path)) throw new Error('Missing payment code. Run flow:generate first.');
   return readFileSync(path, 'utf8').trim();
+}
+
+function updateConfigObject(
+  key:
+    | 'recent_minted'
+    | 'recent_generated_code'
+    | 'recent_bob_execution'
+    | 'recent_merchant_consumption',
+  satisfiesType: 'RecentMintedConfig' | 'RecentGeneratedCodeConfig' | 'RecentBobExecutionConfig' | 'RecentMerchantConsumptionConfig',
+  objectLiteral: string,
+) {
+  const raw = readFileSync(configPath, 'utf8');
+  const pattern = new RegExp(
+    `(${key}:\\s*)\\{[\\s\\S]*?\\}\\s*satisfies\\s+${satisfiesType},`,
+  );
+  if (!pattern.test(raw)) {
+    throw new Error(`Unable to find config.${key}`);
+  }
+
+  const next = raw.replace(
+    pattern,
+    `$1${objectLiteral} satisfies ${satisfiesType},`,
+  );
+  writeFileSync(configPath, next);
+}
+
+function recentToTsObject(
+  value: Record<string, unknown>,
+  context: 'default' | 'bob_execution' | 'merchant_consumption' = 'default',
+) {
+  const lines = Object.entries(value).map(([key, entry]) => {
+    if (typeof entry === 'string') {
+      const suffix = tsSuffixForRecentKey(key, context);
+      return `    ${key}: ${JSON.stringify(entry)}${suffix},`;
+    }
+
+    return `    ${key}: ${JSON.stringify(entry)},`;
+  });
+
+  return `{\n${lines.join('\n')}\n  }`;
+}
+
+function tsSuffixForRecentKey(
+  key: string,
+  context: 'default' | 'bob_execution' | 'merchant_consumption',
+) {
+  if (
+    [
+      'collection',
+      'minted_to',
+      'current_owner',
+      'gas_sponsor_vault',
+      'central_vault',
+      'paymentCodeGateway',
+      'holder',
+      'recipient',
+      'executor',
+      'collection_id',
+      'holder_bob',
+      'action_target',
+      'owner_before',
+      'owner_after',
+      'gas_sponsor',
+    ].includes(key)
+  ) {
+    return ' as Address';
+  }
+
+  if (key === 'rulesHash') return ' as Hex';
+  if (key === 'tx_hash') return ' as "" | Hex';
+  if (key === 'network') return ' as "" | NetworkTarget';
+  if (key === 'minty_type') return ' as "" | MintyType';
+  if (key === 'giftcard_type') return ' as "" | "voucher" | "funded"';
+  if (key === 'minted_to_role') return ' as "" | MintRecipientMode';
+  if (key === 'status' && context === 'bob_execution') {
+    return ' as "" | "passed" | "not-executed" | "failed"';
+  }
+  if (key === 'status' && context === 'merchant_consumption') {
+    return ' as "" | "passed" | "failed"';
+  }
+  if (key === 'action') return ' as "" | BobNftExecutionAction';
+  if (key === 'sponsor_gas_type') return ' as SponsorGasType';
+  if (key === 'reservation_type') return ' as ReservationType';
+  if (key === 'reserve_location') return ' as "" | "none" | "vault" | "direct-NFT"';
+  if (key === 'generation_route') return ' as "" | PaymentCodeGenerationRoute';
+  if (key === 'visibilityPaymentCode') return ' as "" | VisibilityPaymentCode';
+  if (key === 'signedSponsorMode') return ' as "" | SponsorMode';
+  return '';
 }
 
 export function loadArtifact(contractName: string) {
@@ -355,7 +596,7 @@ export function getGasSponsorVaultContract(address: Address) {
 }
 
 export async function readCurrentSponsorGasBalance(): Promise<SponsorGasBalance> {
-  const state = readState();
+  const state = readStateWithRecentMinted();
   if (!state.giftcard) {
     throw new Error('Missing minted giftcard. Run mint:giftcard first.');
   }
@@ -445,11 +686,6 @@ export async function setAnvilNativeBalance(address: Address, hexWei: `0x${strin
   });
 }
 
-export function resolveInitialRecipient(): { role: AccountRole; address: Address } {
-  const account = getAccount('bob');
-  return { role: 'bob', address: account.address };
-}
-
 export function parseEthConfig(label: string, value: string) {
   const trimmed = value.trim();
   if (!/^\d+(\.\d+)?$/.test(trimmed)) {
@@ -475,11 +711,10 @@ export function parseExpirySeconds(expiry: ExpiryConfig): bigint {
 }
 
 export function resolveSponsorMode() {
-  const configured = flowConfig.paymentCode.sponsorMode;
-  if (configured !== 'from-giftcard') return configured;
   if (
     flowConfig.mint_config.sponsor_gas_type === '' ||
-    flowConfig.mint_config.sponsor_gas_type === '7702-only'
+    flowConfig.mint_config.sponsor_gas_type === '7702-only' ||
+    flowConfig.mint_config.sponsor_gas_type === 'var_B'
   ) {
     return SponsorMode.RecipientPays;
   }
@@ -497,9 +732,11 @@ export function resolveSponsorMode() {
 }
 
 export function resolveGasLimit() {
+  if (resolveSponsorMode() === SponsorMode.RecipientPays) return 0n;
+
   const explicitLimit = parseEthConfig(
-    'paymentCode.gasReimbursementLimitEth',
-    flowConfig.paymentCode.gasReimbursementLimitEth,
+    'paymentCode.reimbursementLimitEth',
+    flowConfig.paymentCode.reimbursementLimitEth,
   );
   if (explicitLimit > 0n) return explicitLimit;
 
@@ -512,7 +749,7 @@ export function resolveGasLimit() {
 
 export { parseEther };
 
-function normalizePrivateKey(value: string | undefined, envName: string): Hex | undefined {
+export function normalizePrivateKey(value: string | undefined, envName: string): Hex | undefined {
   if (!value) return undefined;
 
   const trimmed = value.trim();

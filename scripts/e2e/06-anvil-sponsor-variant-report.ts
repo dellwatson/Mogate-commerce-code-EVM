@@ -2,10 +2,12 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { type Address, formatEther } from 'viem';
+import { ZERO_ADDRESS } from '../../packages/sdk/payment-code';
 import {
   sponsorGasVariantCases,
 } from './config';
 import {
+  assertNetworkReady,
   artifactForMintType,
   getAccount,
   getChainId,
@@ -15,6 +17,7 @@ import {
   loadArtifact,
   readState,
   waitFor,
+  writeState,
 } from './lib';
 
 type SponsorCase = (typeof sponsorGasVariantCases)[number];
@@ -29,7 +32,6 @@ type CaseReport = {
   finalResult:
     | 'SUCCESS'
     | 'DIFFERENT_ROUTE_7702_ONLY'
-    | 'DIFFERENT_ROUTE_VAR_B'
     | 'NOT_THIS_ROUTE_NO_SPONSOR'
     | 'FAILED';
   mint_config: {
@@ -42,21 +44,24 @@ type CaseReport = {
   alice: Address;
   bob: Address;
   normalTransferTarget: Address;
-  sponsoredTransferTarget: Address;
-  aliceToBobTransfer: 'passed';
-  ownerAfterAliceToBob: Address;
+  merchantRecipient: Address;
+  mintToBob: 'passed';
+  ownerAfterMint: Address;
   bobNativeBeforeTransfer: string;
   normalBobTransferWithZeroNative: boolean;
   normalBobTransferFailure: string;
   ownerBeforeSponsoredAttempt: Address;
-  reserveFundedSponsoredTransfer: 'passed' | 'failed' | 'not-applicable';
-  sponsoredTransferFailure: string;
+  bobExecution: 'passed' | 'failed' | 'not-applicable';
+  bobExecutionFailure: string;
+  executionRoute: string;
+  giftcardAllowsVarB: boolean;
   ownerAfterSponsoredAttempt: Address;
   gasReserveLocation: string;
   gasReserveBeforeEth: string;
   gasReserveAfterEth: string;
   gasReimbursedEth: string;
   executor: Address;
+  executorRole: string;
   executorBalanceBeforeWei: string;
   executorBalanceAfterWei: string;
   note: string;
@@ -66,8 +71,9 @@ type RoleAddresses = {
   alice: Address;
   bob: Address;
   executor: Address;
+  executorRole: string;
   normalTransferTarget: Address;
-  sponsoredTransferTarget: Address;
+  merchantRecipient: Address;
 };
 
 const configPath = fileURLToPath(new URL('./config.ts', import.meta.url));
@@ -76,19 +82,20 @@ const markdownReportPath = fileURLToPath(
 );
 const normalBobTransferRecipient =
   '0x000000000000000000000000000000000000dEaD' as Address;
-const sponsoredTransferRecipient =
+const fallbackMerchantRecipient =
   '0x000000000000000000000000000000000000bEEF' as Address;
 
 const sponsorCases = sponsorGasVariantCases;
 
-const sponsoredTransferTypes = {
-  SponsoredTransfer: [
+const sponsoredActionTypes = {
+  SponsoredAction: [
     { name: 'collection', type: 'address' },
     { name: 'tokenId', type: 'uint256' },
     { name: 'from', type: 'address' },
     { name: 'to', type: 'address' },
     { name: 'executor', type: 'address' },
     { name: 'gasSponsor', type: 'address' },
+    { name: 'action', type: 'uint8' },
     { name: 'maxGasReimbursement', type: 'uint256' },
     { name: 'nonce', type: 'uint256' },
     { name: 'deadline', type: 'uint256' },
@@ -96,18 +103,21 @@ const sponsoredTransferTypes = {
   ],
 } as const;
 
+const ACTION_TRANSFER = 1;
+
 async function main() {
   if (getNetworkTarget() !== 'anvil') {
     throw new Error('06-anvil-sponsor-variant-report.ts must run with --network=anvil');
   }
+  await assertNetworkReady('06-anvil-sponsor-variant-report');
 
   const originalMintConfig = readMintConfigSnapshot();
+  const originalState = readState();
   const publicClient = getPublicClient();
   const alice = getAccount('alice');
-  const aliceWallet = getWalletClient('alice');
   const bob = getAccount('bob');
-  const bobWallet = getWalletClient('bob');
-  const executor = getWalletClient('deployer');
+  const executor = resolveMerchantExecutor();
+  const merchantRecipient = resolveMerchantRecipient();
 
   await setNativeBalance(alice.address, '0x3635c9adc5dea00000'); // 1000 ETH
   await setNativeBalance(executor.account.address, '0x3635c9adc5dea00000'); // 1000 ETH
@@ -129,20 +139,17 @@ async function main() {
     const tokenId = BigInt(state.giftcard.tokenId);
     const gasReserveBefore = await readGasReserve(sponsorCase, collection, tokenId);
 
-    const aliceTransferHash = await aliceWallet.writeContract({
-      address: collection,
-      abi: nftArtifact.abi,
-      functionName: 'transferFrom',
-      args: [alice.address, bob.address, tokenId],
-    });
-    await waitFor(aliceTransferHash);
-
-    const ownerAfterAliceToBob = (await publicClient.readContract({
+    const ownerAfterMint = (await publicClient.readContract({
       address: collection,
       abi: nftArtifact.abi,
       functionName: 'ownerOf',
       args: [tokenId],
     })) as Address;
+    if (ownerAfterMint.toLowerCase() !== bob.address.toLowerCase()) {
+      throw new Error(
+        `Mint case ${sponsorCase.label} did not mint directly to Bob. ownerOf(${tokenId})=${ownerAfterMint}`,
+      );
+    }
 
     await setNativeBalance(bob.address, '0x0');
     const bobNativeBeforeTransfer = await publicClient.getBalance({ address: bob.address });
@@ -154,25 +161,25 @@ async function main() {
       args: [tokenId],
     })) as Address;
 
-    let reserveFundedSponsoredTransfer: CaseReport['reserveFundedSponsoredTransfer'] =
+    let bobExecution: CaseReport['bobExecution'] =
       'not-applicable';
-    let sponsoredTransferFailure = '';
+    let bobExecutionFailure = '';
+    const executionPlan = executionPlanFor(sponsorCase, gasReserveBefore, collection);
     let executorBalanceBefore = await publicClient.getBalance({
       address: executor.account.address,
     });
     let executorBalanceAfter = executorBalanceBefore;
 
-    if (gasReserveBefore.amount > 0n) {
+    if (executionPlan.canExecute) {
       try {
-        const gasSponsor = gasSponsorAddress(sponsorCase, collection);
-        const signature = await signSponsoredTransfer({
+        const signature = await signSponsoredAction({
           collection,
           tokenId,
           from: bob.address,
-          to: sponsoredTransferRecipient,
+          to: merchantRecipient,
           executor: executor.account.address,
-          gasSponsor,
-          maxGasReimbursement: gasReserveBefore.amount,
+          gasSponsor: executionPlan.gasSponsor,
+          maxGasReimbursement: executionPlan.maxGasReimbursement,
         });
 
         executorBalanceBefore = await publicClient.getBalance({
@@ -181,15 +188,18 @@ async function main() {
         const sponsoredHash = await executor.writeContract({
           address: collection,
           abi: nftArtifact.abi,
-          functionName: 'sponsoredTransfer',
+          functionName: 'sponsoredExecute',
           args: [
-            bob.address,
-            sponsoredTransferRecipient,
-            tokenId,
-            executor.account.address,
-            gasSponsor,
-            gasReserveBefore.amount,
-            0n,
+            {
+              from: bob.address,
+              to: merchantRecipient,
+              tokenId,
+              executor: executor.account.address,
+              gasSponsor: executionPlan.gasSponsor,
+              action: ACTION_TRANSFER,
+              maxGasReimbursement: executionPlan.maxGasReimbursement,
+              deadline: 0n,
+            },
             signature,
           ],
         });
@@ -197,10 +207,10 @@ async function main() {
         executorBalanceAfter = await publicClient.getBalance({
           address: executor.account.address,
         });
-        reserveFundedSponsoredTransfer = 'passed';
+        bobExecution = 'passed';
       } catch (error) {
-        sponsoredTransferFailure = errorSummary(error);
-        reserveFundedSponsoredTransfer = 'failed';
+        bobExecutionFailure = errorSummary(error);
+        bobExecution = 'failed';
       }
     }
 
@@ -214,10 +224,10 @@ async function main() {
 
     const finalResult = finalResultFor({
       sponsorGasType: sponsorCase.sponsor_gas_type,
-      reserveFundedSponsoredTransfer,
+      bobExecution,
       gasReserveLocation: gasReserveBefore.location,
       ownerAfterSponsoredAttempt,
-      sponsoredTransferTarget: sponsoredTransferRecipient,
+      merchantRecipient,
     });
 
     report.push({
@@ -233,35 +243,40 @@ async function main() {
       alice: alice.address,
       bob: bob.address,
       normalTransferTarget: normalBobTransferRecipient,
-      sponsoredTransferTarget: sponsoredTransferRecipient,
-      aliceToBobTransfer: 'passed',
-      ownerAfterAliceToBob,
+      merchantRecipient,
+      mintToBob: 'passed',
+      ownerAfterMint,
       bobNativeBeforeTransfer: bobNativeBeforeTransfer.toString(),
       normalBobTransferWithZeroNative: normalBobAttempt.ok,
       normalBobTransferFailure: normalBobAttempt.error,
       ownerBeforeSponsoredAttempt,
-      reserveFundedSponsoredTransfer,
-      sponsoredTransferFailure,
+      bobExecution,
+      bobExecutionFailure,
+      executionRoute: executionPlan.route,
+      giftcardAllowsVarB: sponsorCase.sponsor_gas_type === 'var_B',
       ownerAfterSponsoredAttempt,
       gasReserveLocation: gasReserveBefore.location,
       gasReserveBeforeEth: formatEther(gasReserveBefore.amount),
       gasReserveAfterEth: formatEther(gasReserveAfter.amount),
       gasReimbursedEth: formatEther(gasReserveBefore.amount - gasReserveAfter.amount),
       executor: executor.account.address,
+      executorRole: executor.role,
       executorBalanceBeforeWei: executorBalanceBefore.toString(),
       executorBalanceAfterWei: executorBalanceAfter.toString(),
-      note: noteForVariant(sponsorCase, reserveFundedSponsoredTransfer),
+      note: noteForVariant(sponsorCase, bobExecution),
     });
   }
 
   restoreMintConfigSnapshot(originalMintConfig);
+  writeState(originalState);
 
   const markdown = toMarkdown(report, {
     alice: alice.address,
     bob: bob.address,
     executor: executor.account.address,
+    executorRole: executor.role,
     normalTransferTarget: normalBobTransferRecipient,
-    sponsoredTransferTarget: sponsoredTransferRecipient,
+    merchantRecipient,
   });
   writeFileSync(markdownReportPath, markdown);
 
@@ -273,6 +288,7 @@ function readMintConfigSnapshot() {
   const raw = readFileSync(configPath, 'utf8');
   return {
     mintyType: matchConfigValue(raw, 'minty_type'),
+    mintTo: matchConfigValue(raw, 'mint_to'),
     sponsorGasType: matchConfigValue(raw, 'sponsor_gas_type'),
     reservationType: matchConfigValue(raw, 'reservation_type'),
   };
@@ -280,6 +296,7 @@ function readMintConfigSnapshot() {
 
 function restoreMintConfigSnapshot(snapshot: {
   mintyType: string;
+  mintTo: string;
   sponsorGasType: string;
   reservationType: string;
 }) {
@@ -288,6 +305,10 @@ function restoreMintConfigSnapshot(snapshot: {
     .replace(
       /minty_type:\s*"[^"]+"\s+as MintyType,/,
       `minty_type: "${snapshot.mintyType}" as MintyType,`,
+    )
+    .replace(
+      /mint_to:\s*"[^"]+"\s+as MintRecipientMode,/,
+      `mint_to: "${snapshot.mintTo}" as MintRecipientMode,`,
     )
     .replace(
       /sponsor_gas_type:\s*"[^"]*"\s+as SponsorGasType,/,
@@ -326,7 +347,7 @@ async function attemptNormalBobTransfer(collection: Address, tokenId: bigint) {
   }
 }
 
-async function signSponsoredTransfer(input: {
+async function signSponsoredAction(input: {
   collection: Address;
   tokenId: bigint;
   from: Address;
@@ -353,8 +374,8 @@ async function signSponsoredTransfer(input: {
       chainId: Number(chainId),
       verifyingContract: input.collection,
     },
-    types: sponsoredTransferTypes,
-    primaryType: 'SponsoredTransfer',
+    types: sponsoredActionTypes,
+    primaryType: 'SponsoredAction',
     message: {
       collection: input.collection,
       tokenId: input.tokenId,
@@ -362,12 +383,53 @@ async function signSponsoredTransfer(input: {
       to: input.to,
       executor: input.executor,
       gasSponsor: input.gasSponsor,
+      action: ACTION_TRANSFER,
       maxGasReimbursement: input.maxGasReimbursement,
       nonce,
       deadline: 0n,
       chainId,
     },
   });
+}
+
+function executionPlanFor(
+  sponsorCase: SponsorCase,
+  gasReserveBefore: GasReserveSnapshot,
+  collection: Address,
+) {
+  if (sponsorCase.sponsor_gas_type === 'var_B') {
+    return {
+      canExecute: true as const,
+      route: 'var_B merchant/next-person pays gas',
+      gasSponsor: ZERO_ADDRESS as Address,
+      maxGasReimbursement: 0n,
+    };
+  }
+
+  if (sponsorCase.sponsor_gas_type === '7702-only') {
+    return {
+      canExecute: false as const,
+      route: '7702-only raw delegated execution not run in this report',
+      gasSponsor: ZERO_ADDRESS as Address,
+      maxGasReimbursement: 0n,
+    };
+  }
+
+  if (gasReserveBefore.amount > 0n) {
+    return {
+      canExecute: true as const,
+      route: 'reserve-backed reimbursement',
+      gasSponsor: gasSponsorAddress(sponsorCase, collection),
+      maxGasReimbursement: gasReserveBefore.amount,
+    };
+  }
+
+  return {
+    canExecute: false as const,
+    route: 'no sponsored execution route',
+    gasSponsor: ZERO_ADDRESS as Address,
+    maxGasReimbursement: 0n,
+  };
 }
 
 function gasSponsorAddress(sponsorCase: SponsorCase, collection: Address): Address {
@@ -381,11 +443,13 @@ function gasSponsorAddress(sponsorCase: SponsorCase, collection: Address): Addre
 function updateMintConfigForCase(sponsorCase: SponsorCase) {
   const raw = readFileSync(configPath, 'utf8');
   const mintyTypePattern = /minty_type:\s*"[^"]+"\s+as MintyType,/;
+  const mintToPattern = /mint_to:\s*"[^"]+"\s+as MintRecipientMode,/;
   const sponsorGasTypePattern = /sponsor_gas_type:\s*"[^"]*"\s+as SponsorGasType,/;
   const reservationTypePattern = /reservation_type:\s*"[^"]*"\s+as ReservationType,/;
 
   if (
     !mintyTypePattern.test(raw) ||
+    !mintToPattern.test(raw) ||
     !sponsorGasTypePattern.test(raw) ||
     !reservationTypePattern.test(raw)
   ) {
@@ -396,6 +460,10 @@ function updateMintConfigForCase(sponsorCase: SponsorCase) {
     .replace(
       mintyTypePattern,
       'minty_type: "erc721" as MintyType,',
+    )
+    .replace(
+      mintToPattern,
+      'mint_to: "bob" as MintRecipientMode,',
     )
     .replace(
       sponsorGasTypePattern,
@@ -428,6 +496,29 @@ function runMintGiftcard() {
         result.stderr.trim(),
       ].filter(Boolean).join('\n'),
     );
+  }
+}
+
+function resolveMerchantExecutor() {
+  try {
+    const client = getWalletClient('merchantExecutor');
+    return { role: 'merchantExecutor', ...client };
+  } catch {
+    const client = getWalletClient('deployer');
+    return { role: 'deployer-fallback-for-merchantExecutor', ...client };
+  }
+}
+
+function resolveMerchantRecipient(): Address {
+  const envRecipient = process.env.MERCHANT_RECIPIENT_ADDRESS?.trim();
+  if (envRecipient && /^0x[0-9a-fA-F]{40}$/.test(envRecipient)) {
+    return envRecipient as Address;
+  }
+
+  try {
+    return getAccount('merchantRecipient').address;
+  } catch {
+    return fallbackMerchantRecipient;
   }
 }
 
@@ -471,14 +562,14 @@ async function readGasReserve(
 
 function finalResultFor(input: {
   sponsorGasType: SponsorCase['sponsor_gas_type'];
-  reserveFundedSponsoredTransfer: CaseReport['reserveFundedSponsoredTransfer'];
+  bobExecution: CaseReport['bobExecution'];
   gasReserveLocation: string;
   ownerAfterSponsoredAttempt: Address;
-  sponsoredTransferTarget: Address;
+  merchantRecipient: Address;
 }): CaseReport['finalResult'] {
   if (
-    input.reserveFundedSponsoredTransfer === 'passed' &&
-    input.ownerAfterSponsoredAttempt.toLowerCase() === input.sponsoredTransferTarget.toLowerCase()
+    input.bobExecution === 'passed' &&
+    input.ownerAfterSponsoredAttempt.toLowerCase() === input.merchantRecipient.toLowerCase()
   ) {
     return 'SUCCESS';
   }
@@ -487,12 +578,8 @@ function finalResultFor(input: {
     return 'DIFFERENT_ROUTE_7702_ONLY';
   }
 
-  if (input.sponsorGasType === 'var_B') {
-    return 'DIFFERENT_ROUTE_VAR_B';
-  }
-
   if (
-    input.reserveFundedSponsoredTransfer === 'not-applicable' &&
+    input.bobExecution === 'not-applicable' &&
     input.gasReserveLocation === 'none'
   ) {
     return 'NOT_THIS_ROUTE_NO_SPONSOR';
@@ -504,165 +591,161 @@ function finalResultFor(input: {
 function toMarkdown(report: CaseReport[], roles: RoleAddresses) {
   const now = new Date().toISOString();
   const successCount = report.filter((item) => item.finalResult === 'SUCCESS').length;
-  const differentRouteCount = report.filter((item) =>
-    item.finalResult === 'DIFFERENT_ROUTE_7702_ONLY' ||
-    item.finalResult === 'DIFFERENT_ROUTE_VAR_B',
-  ).length;
+  const notRunCount = report.filter((item) => item.finalResult === 'DIFFERENT_ROUTE_7702_ONLY').length;
   const failedCount = report.filter((item) => item.finalResult === 'FAILED').length;
-
-  const rows = report
+  const reserveRows = report
+    .filter((item) => item.mint_config.sponsor_gas_type === 'var_A' || item.mint_config.sponsor_gas_type === 'var_A-7702')
     .map((item) => [
       item.variant,
-      item.finalResult,
-      item.mint_config.sponsor_gas_type,
-      item.mint_config.reservation_type,
-      item.tokenId,
-      item.bobNativeBeforeTransfer,
-      item.ownerBeforeSponsoredAttempt,
-      actionForVariant(item),
-      bobTransferResult(item),
-      item.sponsoredTransferTarget,
+      resultLabel(item.finalResult),
       item.gasReserveLocation,
       `${item.gasReserveBeforeEth} -> ${item.gasReserveAfterEth}`,
-      item.gasReimbursedEth,
-      item.ownerAfterSponsoredAttempt,
-    ].join(' | '))
-    .join('\n');
-
-  const details = report
+      `${item.gasReimbursedEth} ETH`,
+      shortAddress(item.ownerAfterSponsoredAttempt),
+    ]);
+  const merchantRows = report
+    .filter((item) => item.mint_config.sponsor_gas_type === 'var_B' || item.mint_config.sponsor_gas_type === '7702-only')
     .map((item) => [
-      `### ${item.variant}`,
-      '',
-      `- final result: \`${item.finalResult}\``,
-      `- collection: \`${item.collection}\``,
-      `- tokenId: \`${item.tokenId}\``,
-      `- mint_config: \`minty_type="erc721"\`, \`sponsor_gas_type="${item.mint_config.sponsor_gas_type}"\`, \`reservation_type="${item.mint_config.reservation_type}"\``,
-      '',
-      '**Addresses**',
-      '',
-      `- Alice / setup sender: \`${item.alice}\``,
-      `- Bob / zero-native holder: \`${item.bob}\``,
-      `- recipient X for sponsored route: \`${item.sponsoredTransferTarget}\``,
-      `- normal EOA test target: \`${item.normalTransferTarget}\``,
-      `- executor / funded submitter: \`${item.executor}\``,
-      '',
-      '**Setup**',
-      '',
-      `- Alice -> Bob setup transfer: \`${item.aliceToBobTransfer}\``,
-      `- owner after Alice -> Bob setup: \`${item.ownerAfterAliceToBob}\``,
-      `- Bob native before Bob-transfer checks: \`${item.bobNativeBeforeTransfer}\` wei`,
-      '',
-      '**Main Check: Bob -> X**',
-      '',
-      `- normal Bob EOA transfer with 0 wei: \`${item.normalBobTransferWithZeroNative ? 'unexpectedly passed' : 'failed as expected'}\``,
-      `- normal transfer failure reason: ${item.normalBobTransferFailure ? `\`${item.normalBobTransferFailure}\`` : '`none`'}`,
-      `- owner before sponsored attempt: \`${item.ownerBeforeSponsoredAttempt}\``,
-      `- reserve-funded sponsored Bob -> X transfer: \`${item.reserveFundedSponsoredTransfer}\``,
-      `- sponsored transfer failure reason: ${item.sponsoredTransferFailure ? `\`${item.sponsoredTransferFailure}\`` : '`none`'}`,
-      `- owner after sponsored attempt: \`${item.ownerAfterSponsoredAttempt}\``,
-      '',
-      '**Gas Reserve**',
-      '',
-      `- gas reserve before: \`${item.gasReserveBeforeEth}\` ETH`,
-      `- gas reserve after: \`${item.gasReserveAfterEth}\` ETH`,
-      `- gas reimbursed to executor: \`${item.gasReimbursedEth}\` ETH`,
-      `- executor balance before sponsored transfer: \`${item.executorBalanceBeforeWei}\` wei`,
-      `- executor balance after sponsored transfer: \`${item.executorBalanceAfterWei}\` wei`,
-      `- note: ${item.note}`,
-    ].join('\n'))
-    .join('\n\n');
+      item.variant,
+      resultLabel(item.finalResult),
+      item.mint_config.sponsor_gas_type === 'var_B' ? 'merchant / next person' : 'holder 7702 account',
+      item.bobExecution === 'passed' ? 'yes' : 'not run',
+      shortAddress(item.ownerAfterSponsoredAttempt),
+    ]);
+  const variantCards = report.map(variantCard).join('\n\n');
+  const normalZeroGasFailures = report.filter(
+    (item) => item.normalBobTransferWithZeroNative === false,
+  ).length;
 
   return [
     '# Anvil ERC721Basic Sponsor Variant Report',
     '',
     `Generated: \`${now}\``,
     '',
-    'This report tests the sponsor system after mint: Alice first transfers the NFT to Bob as setup, then Bob has `0` native gas and tries to move the NFT to recipient X.',
+    'This is the single Anvil flow report for mint + post-mint sponsor execution.',
+    '',
+    'Flow: Alice mints the NFT directly to Bob, Bob is forced to `0` wei, a normal Bob EOA transfer is checked, then the configured sponsor route attempts Bob -> merchant recipient.',
     '',
     'Anvil uses `minty_type: "erc721"` only. `ERC721MG` and `ERC721MG-VA` require Sepolia/a real CoFHE environment.',
     '',
-    'Alice -> Bob is only setup and is expected to pass. The real result is whether Bob -> recipient X works while Bob has `0` wei.',
+    'The real result is whether Bob -> merchant recipient works while Bob has `0` wei. No Alice -> Bob transfer is part of this main report.',
     '',
     '## Final Verdict',
     '',
     failedCount === 0
-      ? `PASS: ${successCount} reserve-backed variants completed Bob -> recipient X using sponsored gas. ${differentRouteCount} variants use different methods and are not executed by this reserve-reimbursement report.`
-      : `FAIL: ${failedCount} variants failed. ${successCount} reserve-backed variants succeeded and ${differentRouteCount} variants use different methods.`,
+      ? `PASS: ${successCount} routes executed Bob -> merchant recipient with Bob at 0 wei. ${notRunCount} raw 7702-only row is still marked investigation/TBC. Normal Bob EOA transfer failed as expected in ${normalZeroGasFailures}/${report.length} rows.`
+      : `FAIL: ${failedCount} variants failed. ${successCount} variants executed and ${notRunCount} raw 7702-only row is not run.`,
     '',
     '## Address Legend',
     '',
-    `- Alice / setup sender: \`${roles.alice}\``,
-    `- Bob / zero-native holder: \`${roles.bob}\``,
-    `- recipient X for sponsored route: \`${roles.sponsoredTransferTarget}\``,
-    `- executor / funded submitter: \`${roles.executor}\``,
-    `- normal EOA test target: \`${roles.normalTransferTarget}\``,
+    `- Alice / mint actor: \`${shortAddress(roles.alice)}\``,
+    `- Bob / zero-native holder: \`${shortAddress(roles.bob)}\``,
+    `- Merchant recipient: \`${shortAddress(roles.merchantRecipient)}\``,
+    `- Merchant executor: \`${shortAddress(roles.executor)}\` (${roles.executorRole})`,
+    `- normal EOA test target: \`${shortAddress(roles.normalTransferTarget)}\``,
     '',
-    '## Summary',
+    '## Reserve-Backed Routes',
     '',
-    'variant | final result | sponsor_gas_type | reservation_type | tokenId | Bob native wei | owner before Bob sponsored attempt | main action | Bob -> X result | recipient X | reserve location | reserve ETH before -> after | reimbursed ETH | final owner',
-    '--- | --- | --- | --- | ---: | ---: | --- | --- | --- | --- | --- | ---: | ---: | ---',
-    rows,
+    compactTable(
+      ['variant', 'result', 'reserve', 'reserve ETH', 'reimbursed', 'final owner'],
+      reserveRows,
+    ),
     '',
-    '## Details',
+    '## Merchant-Pays / Policy Routes',
     '',
-    details,
+    compactTable(
+      ['variant', 'result', 'gas payer', 'executed', 'final owner'],
+      merchantRows,
+    ),
+    '',
+    '## Variant Cards',
+    '',
+    variantCards,
     '',
   ].join('\n');
 }
 
-function actionForVariant(item: CaseReport) {
-  if (item.mint_config.sponsor_gas_type === '7702-only') {
-    return 'different route: raw EIP-7702 delegated execution policy';
-  }
+function variantCard(item: CaseReport) {
+  const normalBobResult = item.normalBobTransferWithZeroNative
+    ? 'unexpected pass'
+    : 'failed as expected';
+  const reserveText =
+    item.gasReserveLocation === 'none'
+      ? 'none'
+      : `${item.gasReserveLocation}; ${item.gasReserveBeforeEth} -> ${item.gasReserveAfterEth} ETH`;
 
-  if (item.mint_config.sponsor_gas_type === 'var_B') {
-    return 'different route: next-person/merchant submits and pays gas';
-  }
-
-  if (item.gasReserveLocation === 'none') {
-    return 'not this route: no sponsor configured';
-  }
-
-  return `Bob -> recipient X via sponsoredTransfer`;
+  return [
+    `<table border="1" cellpadding="6" cellspacing="0" style="border-collapse: collapse; width: 100%;">`,
+    `<tr><th colspan="2" align="left">${escapeHtml(item.variant)} - ${resultLabel(item.finalResult)}</th></tr>`,
+    `<tr><td><strong>Config</strong></td><td>${escapeHtml(item.mint_config.sponsor_gas_type || 'none')} / ${escapeHtml(item.mint_config.reservation_type)}</td></tr>`,
+    `<tr><td><strong>Token</strong></td><td>#${escapeHtml(item.tokenId)} at ${shortAddress(item.collection)}</td></tr>`,
+    `<tr><td><strong>Bob holder state</strong></td><td>${shortAddress(item.bob)} owns before sponsor; Bob native = ${escapeHtml(item.bobNativeBeforeTransfer)} wei</td></tr>`,
+    `<tr><td><strong>Normal Bob EOA tx</strong></td><td>${normalBobResult} to ${shortAddress(item.normalTransferTarget)}</td></tr>`,
+    `<tr><td><strong>Sponsor execution route</strong></td><td>${escapeHtml(item.executionRoute)}</td></tr>`,
+    `<tr><td><strong>Merchant recipient</strong></td><td>${shortAddress(item.merchantRecipient)}</td></tr>`,
+    `<tr><td><strong>Owner after sponsor attempt</strong></td><td>${shortAddress(item.ownerAfterSponsoredAttempt)}</td></tr>`,
+    `<tr><td><strong>Bob execution</strong></td><td>${escapeHtml(item.bobExecution)}</td></tr>`,
+    `<tr><td><strong>Failure</strong></td><td>${escapeHtml(item.bobExecutionFailure || 'none')}</td></tr>`,
+    `<tr><td><strong>Gas reserve</strong></td><td>${escapeHtml(reserveText)}</td></tr>`,
+    `<tr><td><strong>Reimbursed</strong></td><td>${escapeHtml(item.gasReimbursedEth)} ETH</td></tr>`,
+    `<tr><td><strong>Executor</strong></td><td>${shortAddress(item.executor)} (${escapeHtml(item.executorRole)})</td></tr>`,
+    `<tr><td><strong>Var_B allowed</strong></td><td>${item.giftcardAllowsVarB ? 'yes' : 'no'}</td></tr>`,
+    `<tr><td><strong>Note</strong></td><td>${escapeHtml(item.note)}</td></tr>`,
+    `</table>`,
+  ].join('\n');
 }
 
-function bobTransferResult(item: CaseReport) {
-  if (item.finalResult === 'SUCCESS') {
-    return 'SUCCESS: NFT moved from Bob to recipient X';
-  }
+function compactTable(headers: string[], rows: string[][]) {
+  if (rows.length === 0) return '_No rows._';
 
-  if (item.finalResult === 'DIFFERENT_ROUTE_7702_ONLY') {
-    return 'NOT RUN HERE: raw 7702 route is investigation/TBC';
-  }
+  return [
+    '<table border="1" cellpadding="6" cellspacing="0" style="border-collapse: collapse;">',
+    `<tr>${headers.map((header) => `<th align="left">${escapeHtml(header)}</th>`).join('')}</tr>`,
+    ...rows.map(
+      (row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join('')}</tr>`,
+    ),
+    '</table>',
+  ].join('\n');
+}
 
-  if (item.finalResult === 'DIFFERENT_ROUTE_VAR_B') {
-    return 'NOT RUN HERE: var_B merchant/next-person-pays route';
-  }
+function resultLabel(result: CaseReport['finalResult']) {
+  if (result === 'SUCCESS') return '<strong>SUCCESS</strong>';
+  if (result === 'FAILED') return '<strong>FAILED</strong>';
+  if (result === 'DIFFERENT_ROUTE_7702_ONLY') return '<strong>7702-ONLY TBC</strong>';
+  return '<strong>NOT APPLICABLE</strong>';
+}
 
-  if (item.finalResult === 'NOT_THIS_ROUTE_NO_SPONSOR') {
-    return 'NOT RUN HERE: no sponsor configured';
-  }
+function shortAddress(address: Address | string) {
+  if (!address.startsWith('0x') || address.length < 12) return address;
+  return `${address.slice(0, 6)}...${address.slice(-4)}`;
+}
 
-  return 'FAILED';
+function escapeHtml(value: string) {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
 }
 
 function noteForVariant(
   sponsorCase: SponsorCase,
-  sponsoredStatus: CaseReport['reserveFundedSponsoredTransfer'],
+  sponsoredStatus: CaseReport['bobExecution'],
 ) {
   if (sponsoredStatus === 'passed') {
+    if (sponsorCase.sponsor_gas_type === 'var_B') {
+      return 'Merchant/next-person pays gas and receives the NFT. Local Anvil uses the signed fallback; production programmable-payment-code uses the holder EIP-7702 account path.';
+    }
     if (sponsorCase.sponsor_gas_type === 'var_A-7702') {
       return 'Reserve funding works. This Anvil run uses the ERC721Basic signed fallback because the local Anvil version does not execute real EIP-7702 delegation.';
     }
-    return 'Reserve-funded sponsored transfer works: Bob signs, executor submits, reserve reimburses executor.';
+    return 'Reserve-funded sponsored execution works: Bob signs, executor submits, reserve reimburses executor.';
   }
   if (sponsorCase.sponsor_gas_type === '7702-only') {
     return 'Different method per SPONSOR_GAS_VARIANTS.md: raw EIP-7702 delegated execution with no separate EIP-712 payment intent. Policy restrictions must live in delegated code or another policy layer. Investigation further.';
   }
-  if (sponsorCase.sponsor_gas_type === 'var_B') {
-    return 'Different method per SPONSOR_GAS_VARIANTS.md: next-person flow. The next person/merchant submits and pays gas upfront; EVM programmable payment code still executes through EIP-7702. Base var-B has no reimbursement unless combined with var-A/var-A+7702.';
-  }
-  return 'Reserve-funded sponsored transfer did not execute.';
+  return 'Sponsored execution did not execute.';
 }
 
 function errorSummary(error: unknown) {
@@ -680,6 +763,6 @@ async function setNativeBalance(address: Address, hexWei: `0x${string}`) {
 }
 
 main().catch((error) => {
-  console.error(error);
+  console.error(error instanceof Error ? error.message : error);
   process.exitCode = 1;
 });

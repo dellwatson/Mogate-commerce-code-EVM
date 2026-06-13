@@ -6,21 +6,36 @@ import {
   validatePaymentCodeEnvelope,
 } from '../../packages/sdk/payment-code';
 import {
+  assertNetworkReady,
   artifactForMintType,
   canUseDirectNftReserve,
+  getChainId,
   getCodePrefix,
+  getNetworkTarget,
   getPublicClient,
   loadArtifact,
   readPaymentCode,
-  readState,
+  readStateWithRecentMinted,
+  type FlowState,
 } from './lib';
 
 async function main() {
-  const state = readState();
+  await assertNetworkReady('04-merchant-validate-payment-code');
+  const state = readStateWithRecentMinted();
   const code = readPaymentCode();
   const envelope = decodePaymentCode(code);
 
   validatePaymentCodeEnvelope(envelope, getCodePrefix());
+
+  console.log('04 merchant validate payment code');
+  console.log(`- network: ${getNetworkTarget()} (chainId ${getChainId().toString()})`);
+  console.log(`- code network prefix: ${envelope.network}`);
+  console.log(`- paymentCodeGateway: ${envelope.paymentCodeGateway}`);
+  console.log(`- collection: ${envelope.intent.collection}`);
+  console.log(`- tokenId: ${envelope.intent.tokenId.toString()}`);
+  console.log(`- holder in code: ${envelope.intent.holder}`);
+  console.log(`- recipient in code: ${envelope.intent.recipient}`);
+  console.log(`- generationMode: ${envelope.generationMode}`);
 
   const publicClient = getPublicClient();
   const nftArtifact = loadArtifact(artifactForMintType(state.giftcard?.mintyType));
@@ -76,9 +91,8 @@ async function main() {
     currentOwner: owner,
     holderInCode: envelope.intent.holder,
     currentHolderMatchesCode: String(owner).toLowerCase() === envelope.intent.holder.toLowerCase(),
-    recipientMode: isLockedRecipient(envelope.intent) ? 'locked' : 'free',
-    lockedRecipient: isLockedRecipient(envelope.intent) ? envelope.intent.recipient : undefined,
-    unlockedRecipientRule: isLockedRecipient(envelope.intent) ? undefined : 'executor receives',
+    recipient: envelope.intent.recipient,
+    recipientRule: isLockedRecipient(envelope.intent) ? 'locked' : 'unlocked/free; executor receives',
     generationMode: envelope.generationMode,
     onchainGenerated:
       envelope.generationMode === PaymentCodeGenerationMode.OnchainActivated ? generated : 'not required',
@@ -95,7 +109,7 @@ async function main() {
 }
 
 async function readFundedBalances(
-  state: ReturnType<typeof readState>,
+  state: FlowState,
   collection: `0x${string}`,
   tokenId: bigint,
 ) {
@@ -158,6 +172,6 @@ async function readFundedBalances(
 }
 
 main().catch((error) => {
-  console.error(error);
+  console.error(error instanceof Error ? error.message : error);
   process.exitCode = 1;
 });
