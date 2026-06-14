@@ -50,6 +50,9 @@ const merchantExecutor = merchantExecutorPrivateKey
       transport: http(rpcUrl),
     })
   : undefined;
+const GAS_BUFFER_NUMERATOR = 14n;
+const GAS_BUFFER_DENOMINATOR = 10n;
+const EIP7702_AUTHORIZATION_GAS_BUFFER = 80_000n;
 
 Bun.serve({
   hostname: '127.0.0.1',
@@ -242,15 +245,35 @@ async function consume(input: unknown) {
     const gatewayArtifact = loadArtifact('MogatePaymentCodeGateway7702');
     const { functionName, paymentCodePackage } =
       buildMerchantPaymentCodeExecution(envelope);
-
-    const hash = await merchantExecutor.writeContract({
+    const authorizationList = envelope.authorization7702 && !holderAlreadyDelegated
+      ? [envelope.authorization7702]
+      : undefined;
+    const executionRequest = {
       address: envelope.intent.holder,
       abi: [...accountArtifact.abi, ...gatewayArtifact.abi],
       functionName,
       args: [paymentCodePackage],
-      ...(envelope.authorization7702
-        ? { authorizationList: [envelope.authorization7702] }
+      ...(authorizationList
+        ? { authorizationList }
         : {}),
+    } as const;
+    const estimatedGas = await publicClient.estimateContractGas({
+      account: merchantExecutor.account,
+      ...executionRequest,
+    });
+    const gas =
+      (estimatedGas * GAS_BUFFER_NUMERATOR) / GAS_BUFFER_DENOMINATOR +
+      (authorizationList ? EIP7702_AUTHORIZATION_GAS_BUFFER : 0n);
+    console.log('[consume] execution gas', {
+      estimatedGas: estimatedGas.toString(),
+      gas: gas.toString(),
+      holderAlreadyDelegated,
+      sendsAuthorization7702: Boolean(authorizationList),
+    });
+
+    const hash = await merchantExecutor.writeContract({
+      ...executionRequest,
+      gas,
     });
     await publicClient.waitForTransactionReceipt({ hash });
 
