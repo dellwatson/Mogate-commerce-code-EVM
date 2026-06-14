@@ -29,9 +29,10 @@ const rootDir = new URL('../../..', import.meta.url).pathname;
 loadEnv({ path: join(rootDir, '.env') });
 
 const target = flowConfig.network.target;
-const rpcUrl = process.env[`${target.toUpperCase()}_RPC_URL`] ?? flowConfig.network.rpcUrls[target];
+const rpcUrl = getRpcUrl();
 const chainId = Number(flowConfig.network.chainIds[target]);
 const network = flowConfig.network.codePrefix[target];
+const acceptedCodePrefixes = getAcceptedCodePrefixes();
 const merchantExecutorPrivateKey = normalizePrivateKey(process.env.PVT_KEY_MERCHANT_EXECUTOR);
 
 const chain = defineChain({
@@ -67,6 +68,7 @@ Bun.serve({
       return cors(json({
         ok: true,
         network,
+        acceptedCodePrefixes,
         chainId,
         consumeReady: Boolean(merchantExecutor),
       }));
@@ -78,6 +80,7 @@ Bun.serve({
 
 console.log(`merchant backend listening on http://127.0.0.1:${process.env.MERCHANT_BACKEND_PORT ?? 8787}`);
 console.log(`merchant backend network: ${target} (${network}, chainId ${chainId})`);
+console.log(`merchant backend accepted code prefixes: ${acceptedCodePrefixes.join(', ')}`);
 console.log(`merchant recipient config: ${flowConfig.merchant_consume.recipient}`);
 if (!merchantExecutor) {
   console.warn('PVT_KEY_MERCHANT_EXECUTOR missing: /api/validate works, /api/consume will return an error.');
@@ -113,6 +116,8 @@ async function validate(input: unknown) {
       requiredBrandName: checkoutRules.acceptedBrandName,
       requiredCurrency: checkoutRules.currency,
       requiredAmount: checkoutRules.minCreditAmount,
+      appliedAmount: merchantValidation.appliedAmount,
+      remainingAmount: merchantValidation.remainingAmount,
       ok: merchantValidation.ok,
       failures: merchantValidation.failures,
     });
@@ -385,9 +390,16 @@ function validateGiftcardForCheckout(
   }
   if (typeof giftcard.creditAmount !== 'number') {
     failures.push('credit amount is missing');
-  } else if (giftcard.creditAmount < rules.minCreditAmount) {
-    failures.push(`credit amount is ${giftcard.creditAmount}, expected at least ${rules.minCreditAmount}`);
+  } else if (giftcard.creditAmount <= 0) {
+    failures.push(`credit amount is ${giftcard.creditAmount}, expected a positive amount`);
   }
+
+  const appliedAmount =
+    typeof giftcard.creditAmount === 'number' && giftcard.creditAmount > 0
+      ? Math.min(giftcard.creditAmount, rules.minCreditAmount)
+      : 0;
+  const remainingAmount = Math.max(0, rules.minCreditAmount - appliedAmount);
+  const coversFullAmount = remainingAmount === 0;
 
   return {
     ok: failures.length === 0,
@@ -397,11 +409,20 @@ function validateGiftcardForCheckout(
     requiredCurrency: rules.currency,
     requiredAmount: rules.minCreditAmount,
     giftcardValue: giftcard.creditAmount,
+    appliedAmount,
+    remainingAmount,
+    coversFullAmount,
     message: failures.length === 0
-      ? `${giftcard.brandName} ${giftcard.currency} ${giftcard.creditAmount ?? ''} giftcard accepted.`
+      ? coversFullAmount
+        ? `${giftcard.brandName} ${giftcard.currency} ${giftcard.creditAmount ?? ''} giftcard accepted.`
+        : `${giftcard.brandName} ${giftcard.currency} ${giftcard.creditAmount ?? ''} giftcard accepted. ${formatAmount(remainingAmount, rules.currency)} remains due.`
       : `Giftcard rejected for this checkout: ${failures.join('; ')}.`,
     failures,
   };
+}
+
+function formatAmount(amount: number, currency: string) {
+  return `${amount.toFixed(2)} ${currency}`;
 }
 
 function getCheckoutGiftcardRules(input: unknown): CheckoutGiftcardRules {
@@ -563,7 +584,29 @@ function getEnvelope(input: unknown) {
   const code = typeof input === 'object' && input && 'code' in input
     ? String((input as { code?: unknown }).code)
     : '';
-  return decodeAndValidateMerchantPaymentCode(code, network);
+  return decodeAndValidateMerchantPaymentCode(code, acceptedCodePrefixes);
+}
+
+function getRpcUrl() {
+  const envNames: Record<typeof target, string[]> = {
+    sepolia: ['SEPOLIA_RPC_URL'],
+    arbitrumSepolia: ['ARBITRUM_SEPOLIA_RPC_URL', 'ARBITRUMSEPOLIA_RPC_URL'],
+    anvil: ['ANVIL_RPC_URL'],
+  };
+
+  for (const envName of envNames[target]) {
+    if (process.env[envName]) return process.env[envName]!;
+  }
+
+  return flowConfig.network.rpcUrls[target];
+}
+
+function getAcceptedCodePrefixes() {
+  if (target === 'arbitrumSepolia') {
+    return [network, 'arb-sep'];
+  }
+
+  return [network];
 }
 
 function getRequestedRecipient(input: unknown): Address {

@@ -499,8 +499,15 @@ export async function deployContract(
 }
 
 export function getRpcUrl(target = getNetworkTarget()) {
-  const envName = `${target.toUpperCase()}_RPC_URL`;
-  return process.env[envName] ?? flowConfig.network.rpcUrls[target];
+  const envNames: Record<NetworkTarget, string[]> = {
+    sepolia: ['SEPOLIA_RPC_URL'],
+    arbitrumSepolia: ['ARBITRUM_SEPOLIA_RPC_URL', 'ARBITRUMSEPOLIA_RPC_URL'],
+    anvil: ['ANVIL_RPC_URL'],
+  };
+  for (const envName of envNames[target]) {
+    if (process.env[envName]) return process.env[envName]!;
+  }
+  return flowConfig.network.rpcUrls[target];
 }
 
 export function configAddress(address: Address | undefined): Address | undefined {

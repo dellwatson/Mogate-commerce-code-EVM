@@ -54,7 +54,7 @@ const env = import.meta as ImportMeta & {
 
 type MogateNetwork = keyof typeof evmNetworks;
 
-const defaultMogateNetwork = 'sepolia' satisfies MogateNetwork;
+const defaultMogateNetwork = 'arbitrumSepolia' satisfies MogateNetwork;
 const fallbackUiDefaults = {
   lockedRecipient: ZERO_ADDRESS,
   scanTokenIdFrom: 1,
@@ -140,7 +140,8 @@ const optionalNftReadAbi = [
 ] as const;
 
 function App() {
-  const networkConfig = evmNetworks[mogate_ui_config.network];
+  const [activeNetwork, setActiveNetwork] = useState<MogateNetwork>(mogate_ui_config.network);
+  const networkConfig = evmNetworks[activeNetwork];
   const uiDefaults = networkConfig.uiDefaults ?? fallbackUiDefaults;
   const defaultCollection = safeAddress(
     mogate_ui_config.collectionAddress,
@@ -187,6 +188,19 @@ function App() {
   const [codeMessage, setCodeMessage] = useState('');
 
   useEffect(() => {
+    setCollectionAddress(defaultCollection);
+    setPaymentCodeGateway(defaultGateway);
+    setMogate7702Account(default7702Account);
+    setLockedRecipient(defaultLockedRecipient);
+    setItems([]);
+    setSelectedTokenId('');
+    setPaymentCode('');
+    setLoadState('idle');
+    setLoadMessage('');
+    setCodeMessage('');
+  }, [activeNetwork, default7702Account, defaultCollection, defaultGateway, defaultLockedRecipient]);
+
+  useEffect(() => {
     if (connectedAddress && isAddress(connectedAddress)) {
       setHolderAddress(getAddress(connectedAddress));
     }
@@ -209,13 +223,13 @@ function App() {
     () => createPublicClient({
       chain: {
         id: Number(networkConfig.chainId),
-        name: mogate_ui_config.network,
+        name: activeNetwork,
         nativeCurrency: { decimals: 18, name: 'Ether', symbol: 'ETH' },
         rpcUrls: { default: { http: [env.env?.VITE_MOGATE_RPC_URL ?? networkConfig.defaultRpcUrl] } },
       },
       transport: http(env.env?.VITE_MOGATE_RPC_URL ?? networkConfig.defaultRpcUrl),
     }),
-    [networkConfig.chainId, networkConfig.defaultRpcUrl],
+    [activeNetwork, networkConfig.chainId, networkConfig.defaultRpcUrl],
   );
 
   async function loadNfts() {
@@ -372,7 +386,7 @@ function App() {
       );
 
       const domain = paymentCodeDomain(networkConfig.chainId, paymentCodeGateway);
-      const holderSignature = await signPaymentIntent(selected.owner, domain, intent);
+      const holderSignature = await signPaymentIntent(selected.owner, domain, intent, activeNetwork);
       const recoveredHolder = await recoverTypedDataAddress({
         domain,
         types: PAYMENT_INTENT_TYPES,
@@ -414,10 +428,12 @@ function App() {
           <h1>Giftcard control</h1>
           <p className="muted">Load a giftcard NFT, unwrap or send it, or generate a programmable payment code before unwrap.</p>
         </div>
-        <span className="network-pill">{mogate_ui_config.network} / network define later</span>
+        <span className="network-pill">
+          {activeNetwork} / {networkConfig.codePrefix}:MGPC1
+        </span>
       </section>
 
-      <WalletActionStrip />
+      <WalletActionStrip network={activeNetwork} onNetworkChange={setActiveNetwork} />
 
       <section className="notice-card" role="status">
         <strong>Mint or get NFT from scripts first.</strong>
@@ -577,7 +593,7 @@ function App() {
                 spellCheck={false}
                 value={lockedRecipient}
                 onChange={(event) => setLockedRecipient(event.target.value as Address)}
-                placeholder="0x..."
+                placeholder={networkConfig.uiDefaults.lockedRecipient}
               />
             </label>
             <label className="field">
@@ -732,15 +748,17 @@ async function signPaymentIntent(
   holder: Address,
   domain: ReturnType<typeof paymentCodeDomain>,
   intent: PaymentIntent,
+  network: MogateNetwork,
 ): Promise<Hex> {
   const ethereum = getEthereum();
+  const networkConfig = evmNetworks[network];
   const walletClient = createWalletClient({
     account: holder,
     chain: {
-      id: Number(evmNetworks[mogate_ui_config.network].chainId),
-      name: mogate_ui_config.network,
+      id: Number(networkConfig.chainId),
+      name: network,
       nativeCurrency: { decimals: 18, name: 'Ether', symbol: 'ETH' },
-      rpcUrls: { default: { http: [evmNetworks[mogate_ui_config.network].defaultRpcUrl] } },
+      rpcUrls: { default: { http: [env.env?.VITE_MOGATE_RPC_URL ?? networkConfig.defaultRpcUrl] } },
     },
     transport: custom(ethereum),
   });

@@ -15,6 +15,7 @@ import {
   createPaymentCodeSecret,
   createSignatureOnlyEnvelope,
   encodePaymentCode,
+  evmNetworks,
   paymentCodeDomain,
   withPaymentCodeSecret,
 } from '@mogate/programmable-payment-core/evm';
@@ -48,16 +49,17 @@ export function PaymentCodeGenerator({
   onCodeGenerated,
   onSignIntent,
 }: PaymentCodeGeneratorProps) {
-  const [network, setNetwork] = useState(defaults?.network ?? 'arb');
-  const [paymentCodeGateway, setPaymentCodeGateway] = useState(defaults?.paymentCodeGateway ?? ZERO_ADDRESS);
-  const [collection, setCollection] = useState(defaults?.collection ?? ZERO_ADDRESS);
+  const defaultNetwork = evmNetworks.arbitrumSepolia;
+  const [network, setNetwork] = useState(defaults?.network ?? defaultNetwork.codePrefix);
+  const [paymentCodeGateway, setPaymentCodeGateway] = useState(defaults?.paymentCodeGateway ?? defaultNetwork.contracts.paymentCodeGateway7702);
+  const [collection, setCollection] = useState(defaults?.collection ?? defaultNetwork.contracts.nftErc721mg);
   const [holder, setHolder] = useState(defaults?.holder ?? ZERO_ADDRESS);
   const [tokenId, setTokenId] = useState((defaults?.tokenId ?? 1n).toString());
-  const [chainId, setChainId] = useState((defaults?.chainId ?? 42161n).toString());
+  const [chainId, setChainId] = useState((defaults?.chainId ?? defaultNetwork.chainId).toString());
   const [nonce, setNonce] = useState(Date.now().toString());
   const [expiryMinutes, setExpiryMinutes] = useState('1');
   const [recipientMode, setRecipientMode] = useState<RecipientMode>('locked');
-  const [lockedRecipient, setLockedRecipient] = useState(defaults?.lockedRecipient ?? ZERO_ADDRESS);
+  const [lockedRecipient, setLockedRecipient] = useState(defaults?.lockedRecipient ?? defaultNetwork.uiDefaults.lockedRecipient);
   const [generationMode, setGenerationMode] = useState(PaymentCodeGenerationMode.SignatureOnly);
   const [visibilityPaymentCode, setVisibilityPaymentCode] = useState(VisibilityPaymentCode.Public);
   const [sponsorMode, setSponsorMode] = useState(SponsorMode.RecipientPays);

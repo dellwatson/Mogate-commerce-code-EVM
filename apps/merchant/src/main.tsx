@@ -65,6 +65,9 @@ type ValidationData = {
     requiredCurrency: string;
     requiredAmount: number;
     giftcardValue?: number;
+    appliedAmount?: number;
+    remainingAmount?: number;
+    coversFullAmount?: boolean;
     message: string;
     failures: string[];
   };
@@ -138,9 +141,13 @@ function App() {
     validatedCode === currentCode &&
     Boolean(validation?.data?.merchantValidation?.ok);
   const appliedDiscount = acceptedValidation
-    ? Math.min(total, validation?.data?.giftcard?.creditAmount ?? total)
+    ? (validation?.data?.merchantValidation?.appliedAmount ??
+        Math.min(total, validation?.data?.giftcard?.creditAmount ?? total))
     : 0;
-  const remainingDue = Math.max(0, total - appliedDiscount);
+  const remainingDue = acceptedValidation
+    ? (validation?.data?.merchantValidation?.remainingAmount ??
+        Math.max(0, total - appliedDiscount))
+    : total;
 
   useEffect(() => {
     setRequestCode(
@@ -321,7 +328,7 @@ function App() {
                 setValidatedCode("");
                 setConsumedTx("");
               }}
-              placeholder="sep:MGPC1:..."
+              placeholder="arb:MGPC1:..."
               spellCheck={false}
               value={code}
             />
@@ -376,7 +383,8 @@ function App() {
       <SuccessDialog
         open={showSuccessDialog}
         txHash={consumedTx}
-        amount={total}
+        appliedAmount={appliedDiscount}
+        remainingAmount={remainingDue}
         onClose={() => setShowSuccessDialog(false)}
       />
     </main>
@@ -512,8 +520,20 @@ function ValidationPanel({
           value={formatGiftcardValue(data.giftcard)}
         />
         <Row
+          label="Applied to checkout"
+          value={formatMoney(data.merchantValidation?.appliedAmount ?? 0)}
+        />
+        <Row
+          label="Remaining due"
+          value={formatMoney(data.merchantValidation?.remainingAmount ?? 0)}
+        />
+        <Row
           label="Merchant check"
-          value={data.merchantValidation?.ok ? "accepted" : "rejected"}
+          value={
+            data.merchantValidation?.coversFullAmount
+              ? "accepted"
+              : "accepted, partial value"
+          }
         />
         <Row
           label="Funded native"
@@ -561,12 +581,14 @@ function RejectedValidationPanel({
 function SuccessDialog({
   open,
   txHash,
-  amount,
+  appliedAmount,
+  remainingAmount,
   onClose,
 }: {
   open: boolean;
   txHash: string;
-  amount: number;
+  appliedAmount: number;
+  remainingAmount: number;
   onClose: () => void;
 }) {
   useEffect(() => {
@@ -590,10 +612,13 @@ function SuccessDialog({
       >
         <div>
           <p className="eyebrow">Payment consumed</p>
-          <h2 id="success-title">Starbucks checkout paid</h2>
+          <h2 id="success-title">Giftcard applied</h2>
           <p>
-            The giftcard NFT was consumed for {formatMoney(amount)} and moved to
+            The giftcard NFT applied {formatMoney(appliedAmount)} and moved to
             the merchant recipient.
+            {remainingAmount > 0
+              ? ` ${formatMoney(remainingAmount)} remains for the merchant checkout to handle.`
+              : ""}
           </p>
         </div>
         {txHash ? (

@@ -236,9 +236,20 @@ export function isExpired(intent: PaymentIntent, nowSeconds = Math.floor(Date.no
   return intent.expiry !== 0n && BigInt(nowSeconds) > intent.expiry;
 }
 
-export function validatePaymentCodeEnvelope(envelope: PaymentCodeEnvelope, expectedNetwork?: string) {
-  if (expectedNetwork && envelope.network !== expectedNetwork) {
-    throw new Error(`Wrong network: expected ${expectedNetwork}, received ${envelope.network}`);
+export function validatePaymentCodeEnvelope(
+  envelope: PaymentCodeEnvelope,
+  expectedNetwork?: string | readonly string[],
+) {
+  const expectedNetworks = Array.isArray(expectedNetwork)
+    ? expectedNetwork
+    : expectedNetwork
+      ? [expectedNetwork]
+      : [];
+
+  if (expectedNetworks.length && !expectedNetworks.includes(envelope.network)) {
+    throw new Error(
+      `Wrong network: expected ${expectedNetworks.join(' or ')}, received ${envelope.network}`,
+    );
   }
   if (envelope.intent.paymentCodeCommitment !== paymentCodeCommitment(envelope.paymentCodeSecret)) {
     throw new Error('Payment-code secret does not match commitment');

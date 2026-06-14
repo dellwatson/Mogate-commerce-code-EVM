@@ -119,10 +119,56 @@ h2 {
   padding: 10px 12px;
 }
 
-.wallet-strip span {
+.wallet-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.wallet-copy span,
+.network-picker span {
   color: var(--muted);
   font-size: 13px;
   font-weight: 700;
+}
+
+.wallet-copy small {
+  color: var(--muted-strong);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.wallet-copy .ok-text {
+  color: #047857;
+}
+
+.wallet-copy .bad-text {
+  color: #b42318;
+}
+
+.wallet-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: flex-end;
+}
+
+.network-picker {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+}
+
+.network-picker select {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  color: var(--foreground);
+  font-size: 14px;
+  font-weight: 700;
+  min-height: 40px;
+  padding: 0 34px 0 12px;
 }
 
 .wallet-strip button,

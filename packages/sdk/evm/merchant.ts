@@ -14,7 +14,7 @@ export type MerchantPaymentCodeExecution = {
 
 export function decodeAndValidateMerchantPaymentCode(
   code: string,
-  expectedNetwork?: string,
+  expectedNetwork?: string | readonly string[],
 ): PaymentCodeEnvelope {
   const envelope = decodePaymentCode(code.trim());
   validatePaymentCodeEnvelope(envelope, expectedNetwork);
